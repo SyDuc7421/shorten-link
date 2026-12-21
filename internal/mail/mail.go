@@ -1,4 +1,3 @@
-// Package mail sends account emails. It implements service.Mailer.
 package mail
 
 import (
@@ -16,7 +15,6 @@ import (
 	"go.uber.org/zap"
 )
 
-// SMTPConfig is the connection to an SMTP relay. Username empty means no auth.
 type SMTPConfig struct {
 	Host     string
 	Port     int
@@ -25,26 +23,18 @@ type SMTPConfig struct {
 	From     string
 }
 
-// SMTPMailer sends mail through an SMTP relay. The connection is always
-// encrypted, except to a relay on this machine: TLS from the start on port 465,
-// STARTTLS on any other port. A remote relay that does not offer STARTTLS is
-// refused, because a man in the middle can strip the offer to read the link.
 type SMTPMailer struct {
 	cfg SMTPConfig
 	log *zap.Logger
 
-	// Set by tests only: connect here instead of Host:Port, and trust these CAs.
 	dialAddr string
 	rootCAs  *x509.CertPool
 }
 
-// NewSMTPMailer constructs an SMTPMailer.
 func NewSMTPMailer(cfg SMTPConfig, log *zap.Logger) *SMTPMailer {
 	return &SMTPMailer{cfg: cfg, log: log}
 }
 
-// SendPasswordReset mails link to to. Failures are logged here because callers
-// send in the background and do not look at the error.
 func (m *SMTPMailer) SendPasswordReset(ctx context.Context, to, link string) error {
 	msg, err := passwordResetMessage(m.cfg.From, to, link)
 	if err == nil {
@@ -56,8 +46,6 @@ func (m *SMTPMailer) SendPasswordReset(ctx context.Context, to, link string) err
 	return err
 }
 
-// SendPasswordChanged tells to that the password changed at changedAt.
-// Failures are logged here, like SendPasswordReset.
 func (m *SMTPMailer) SendPasswordChanged(ctx context.Context, to string, changedAt time.Time, forgotURL string) error {
 	msg, err := passwordChangedMessage(m.cfg.From, to, changedAt, forgotURL)
 	if err == nil {
@@ -92,7 +80,10 @@ func (m *SMTPMailer) send(ctx context.Context, to string, msg []byte) error {
 	}
 	// net/smtp has no context support; the deadline bounds the whole exchange.
 	if deadline, ok := ctx.Deadline(); ok {
-		conn.SetDeadline(deadline) //nolint:errcheck
+		if err := conn.SetDeadline(deadline); err != nil {
+			conn.Close()
+			return fmt.Errorf("mail: set deadline: %w", err)
+		}
 	}
 
 	c, err := smtp.NewClient(conn, m.cfg.Host)
@@ -112,8 +103,6 @@ func (m *SMTPMailer) send(ctx context.Context, to string, msg []byte) error {
 		}
 	}
 	if m.cfg.Username != "" {
-		// PlainAuth refuses to send the password over an unencrypted
-		// connection, except to localhost.
 		if err := c.Auth(smtp.PlainAuth("", m.cfg.Username, m.cfg.Password, m.cfg.Host)); err != nil {
 			return fmt.Errorf("mail: auth: %w", err)
 		}
@@ -145,25 +134,20 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// LogMailer writes the link to the log instead of sending mail. It is used when
-// SMTP_HOST is empty, so local development needs no mail setup.
 type LogMailer struct {
 	log *zap.Logger
 }
 
-// NewLogMailer constructs a LogMailer.
 func NewLogMailer(log *zap.Logger) *LogMailer {
 	return &LogMailer{log: log}
 }
 
-// SendPasswordReset logs to and link.
 func (m *LogMailer) SendPasswordReset(_ context.Context, to, link string) error {
 	m.log.Info("password reset link (SMTP_HOST not set, mail not sent)",
 		zap.String("to", to), zap.String("link", link))
 	return nil
 }
 
-// SendPasswordChanged logs to.
 func (m *LogMailer) SendPasswordChanged(_ context.Context, to string, _ time.Time, _ string) error {
 	m.log.Info("password changed notice (SMTP_HOST not set, mail not sent)", zap.String("to", to))
 	return nil
@@ -181,9 +165,6 @@ func checkAddresses(addrs ...string) error {
 	return nil
 }
 
-// passwordResetMessage builds the RFC 5322 message. from and to must be bare
-// addresses; anything else (including CR/LF, which would inject headers) is
-// rejected.
 func passwordResetMessage(from, to, link string) ([]byte, error) {
 	if err := checkAddresses(from, to); err != nil {
 		return nil, err
@@ -206,9 +187,6 @@ func passwordResetMessage(from, to, link string) ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
-// passwordChangedMessage builds the notice sent after a password change. It
-// holds no token: forgotURL is the plain forgot-password page. Addresses are
-// checked as in passwordResetMessage.
 func passwordChangedMessage(from, to string, changedAt time.Time, forgotURL string) ([]byte, error) {
 	if err := checkAddresses(from, to); err != nil {
 		return nil, err

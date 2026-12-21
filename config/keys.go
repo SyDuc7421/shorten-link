@@ -8,8 +8,6 @@ import (
 	"os"
 )
 
-// LoadRSAKeys reads the RSA key pair from disk and returns them parsed.
-// Private key must be PKCS1 PEM; public key must be PKIX PEM (openssl rsa -pubout).
 func (c *Config) LoadRSAKeys() (*rsa.PrivateKey, *rsa.PublicKey, error) {
 	privPEM, err := os.ReadFile(c.JWTPrivateKeyPath)
 	if err != nil {
@@ -21,7 +19,6 @@ func (c *Config) LoadRSAKeys() (*rsa.PrivateKey, *rsa.PublicKey, error) {
 	}
 	privateKey, err := x509.ParsePKCS1PrivateKey(block.Bytes)
 	if err != nil {
-		// fallback: try PKCS8
 		key, err2 := x509.ParsePKCS8PrivateKey(block.Bytes)
 		if err2 != nil {
 			return nil, nil, fmt.Errorf("parse private key: %w", err)

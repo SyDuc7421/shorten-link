@@ -19,7 +19,6 @@ import (
 	"github.com/april/shorten-link/internal/service"
 )
 
-// mockLinkSvc implements handler.LinkServicer.
 type mockLinkSvc struct {
 	shortenFn    func(ctx context.Context, userID int64, rawURL, alias string, expiresAt *time.Time) (*service.Link, error)
 	checkAliasFn func(ctx context.Context, alias string) (bool, string, error)
@@ -44,12 +43,10 @@ func (m *mockLinkSvc) ListByUser(ctx context.Context, userID int64, afterID int6
 	return m.listByUserFn(ctx, userID, afterID, limit)
 }
 
-// withUserID adds an authenticated userID to the request context.
 func withUserID(r *http.Request, id int64) *http.Request {
 	return r.WithContext(ctxkey.SetUserID(r.Context(), id))
 }
 
-// newLinkMux builds a ServeMux with LinkHandler registered and a no-op auth wrapper.
 func newLinkMux(svc handler.LinkServicer) *http.ServeMux {
 	mux := http.NewServeMux()
 	h := handler.NewLinkHandler(svc, "https://short.ly")
@@ -57,10 +54,7 @@ func newLinkMux(svc handler.LinkServicer) *http.ServeMux {
 	return mux
 }
 
-// keep errors import used
 var _ = errors.New
-
-// --- Shorten tests ---
 
 func TestLinkHandler_Shorten_OK(t *testing.T) {
 	mux := newLinkMux(&mockLinkSvc{
@@ -80,7 +74,9 @@ func TestLinkHandler_Shorten_OK(t *testing.T) {
 		t.Errorf("want 201, got %d: %s", w.Code, w.Body)
 	}
 	var resp map[string]any
-	json.NewDecoder(w.Body).Decode(&resp) //nolint:errcheck
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatal(err)
+	}
 	if resp["code"] != "abc123" {
 		t.Errorf("want code 'abc123', got %v", resp["code"])
 	}
@@ -152,8 +148,6 @@ func TestLinkHandler_Shorten_ExpiresAt_BadFormat(t *testing.T) {
 	}
 }
 
-// --- Redirect tests ---
-
 func TestLinkHandler_Redirect_OK(t *testing.T) {
 	mux := newLinkMux(&mockLinkSvc{
 		resolveFn: func(_ context.Context, _ string) (string, error) {
@@ -188,8 +182,6 @@ func TestLinkHandler_Redirect_NotFound(t *testing.T) {
 		t.Errorf("want 404, got %d", w.Code)
 	}
 }
-
-// --- Delete tests ---
 
 func TestLinkHandler_Delete_OK(t *testing.T) {
 	mux := newLinkMux(&mockLinkSvc{
@@ -231,8 +223,6 @@ func TestLinkHandler_Delete_NoAuth(t *testing.T) {
 	}
 }
 
-// --- List tests ---
-
 func TestLinkHandler_List_OK(t *testing.T) {
 	mux := newLinkMux(&mockLinkSvc{
 		listByUserFn: func(_ context.Context, _ int64, _ int64, _ int) ([]*service.Link, error) {
@@ -250,7 +240,9 @@ func TestLinkHandler_List_OK(t *testing.T) {
 		t.Errorf("want 200, got %d: %s", w.Code, w.Body)
 	}
 	var resp map[string]any
-	json.NewDecoder(w.Body).Decode(&resp) //nolint:errcheck
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatal(err)
+	}
 	links, ok := resp["links"].([]any)
 	if !ok || len(links) != 1 {
 		t.Errorf("want 1 link in response, got %v", resp["links"])
@@ -281,8 +273,6 @@ func TestLinkHandler_List_NoAuth(t *testing.T) {
 	}
 }
 
-// The handler asks for one row more than a page; next_cursor is set only if
-// that extra row exists, so a full last page does not lead to an empty one.
 func TestLinkHandler_List_NextCursorOnlyWhenMore(t *testing.T) {
 	rows := func(n int) []*service.Link {
 		links := make([]*service.Link, n)
@@ -317,7 +307,9 @@ func TestLinkHandler_List_NextCursorOnlyWhenMore(t *testing.T) {
 				Links []map[string]any `json:"links"`
 				Next  string           `json:"next_cursor"`
 			}
-			json.NewDecoder(w.Body).Decode(&resp) //nolint:errcheck
+			if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+				t.Fatal(err)
+			}
 			if gotLimit != 21 {
 				t.Errorf("limit = %d, want 21 (page + 1)", gotLimit)
 			}
@@ -360,8 +352,6 @@ func TestLinkHandler_Shorten_BodyTooLarge(t *testing.T) {
 		t.Errorf("want 413, got %d", w.Code)
 	}
 }
-
-// --- custom alias tests ---
 
 func TestLinkHandler_Shorten_PassesAlias(t *testing.T) {
 	var gotAlias string

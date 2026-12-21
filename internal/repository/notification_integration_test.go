@@ -166,13 +166,13 @@ func TestNotificationMySQL_ExpiringLinks(t *testing.T) {
 	}
 	in12h := now.Add(12 * time.Hour)
 	old := now.Add(-10 * 24 * time.Hour)
-	link(1, 1, "A", in12h, old, nil)                      // wanted
-	link(2, 1, "B", now.Add(30*time.Hour), old, nil)      // too far
-	link(3, 1, "C", now.Add(-time.Hour), old, nil)        // already expired
-	link(4, 1, "D", in12h, in12h.Add(-20*time.Hour), nil) // short-lived
-	link(5, 1, "E", in12h, old, ptr(now))                 // link disabled
-	link(6, 2, "F", in12h, old, nil)                      // owner disabled
-	link(7, 1, "G", in12h, old, nil)                      // already warned
+	link(1, 1, "A", in12h, old, nil)
+	link(2, 1, "B", now.Add(30*time.Hour), old, nil)
+	link(3, 1, "C", now.Add(-time.Hour), old, nil)
+	link(4, 1, "D", in12h, in12h.Add(-20*time.Hour), nil)
+	link(5, 1, "E", in12h, old, ptr(now))
+	link(6, 2, "F", in12h, old, nil)
+	link(7, 1, "G", in12h, old, nil)
 	mustExec(t, db, `INSERT INTO notifications (user_id, type, dedupe_key) VALUES (1, 'link_expiring', 'expiring:7')`)
 
 	got, err := repo.ExpiringLinks(ctx, now, service.ExpiryWarningWindow, 100)

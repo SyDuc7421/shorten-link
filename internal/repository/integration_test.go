@@ -23,7 +23,6 @@ import (
 	"github.com/april/shorten-link/internal/service"
 )
 
-// migrationsDir returns the absolute path to deploy/migrations from any test file location.
 func migrationsDir() string {
 	_, file, _, _ := runtime.Caller(0)
 	return filepath.Join(filepath.Dir(file), "..", "..", "deploy", "migrations")
@@ -41,7 +40,11 @@ func setupMySQL(t *testing.T) *sqlx.DB {
 	if err != nil {
 		t.Fatalf("start mysql container: %v", err)
 	}
-	t.Cleanup(func() { c.Terminate(ctx) }) //nolint:errcheck
+	t.Cleanup(func() {
+		if err := c.Terminate(ctx); err != nil {
+			t.Errorf("terminate container: %v", err)
+		}
+	})
 
 	dsn, err := c.ConnectionString(ctx, "parseTime=true", "multiStatements=true")
 	if err != nil {
@@ -93,7 +96,11 @@ func setupRedis(t *testing.T) *redis.Client {
 	if err != nil {
 		t.Fatalf("start redis container: %v", err)
 	}
-	t.Cleanup(func() { c.Terminate(ctx) }) //nolint:errcheck
+	t.Cleanup(func() {
+		if err := c.Terminate(ctx); err != nil {
+			t.Errorf("terminate container: %v", err)
+		}
+	})
 
 	addr, err := c.ConnectionString(ctx)
 	if err != nil {
@@ -107,14 +114,12 @@ func setupRedis(t *testing.T) *redis.Client {
 	return rdb
 }
 
-// --- MySQL tests ---
-
 func TestLinkMySQL_CreateAndGet(t *testing.T) {
 	db := setupMySQL(t)
 	repo := repository.NewLinkMySQL(db)
 	ctx := context.Background()
 
-	db.ExecContext(ctx, `INSERT INTO users (id, email, password_hash) VALUES (1, 'a@b.com', 'x')`) //nolint:errcheck
+	mustExec(t, db, `INSERT INTO users (id, email, password_hash) VALUES (1, 'a@b.com', 'x')`)
 
 	link := &service.Link{
 		ID:          1000,
@@ -153,9 +158,11 @@ func TestLinkMySQL_Delete(t *testing.T) {
 	repo := repository.NewLinkMySQL(db)
 	ctx := context.Background()
 
-	db.ExecContext(ctx, `INSERT INTO users (id, email, password_hash) VALUES (2, 'c@d.com', 'x')`) //nolint:errcheck
+	mustExec(t, db, `INSERT INTO users (id, email, password_hash) VALUES (2, 'c@d.com', 'x')`)
 	link := &service.Link{ID: 2000, UserID: 2, ShortCode: "del0001", OriginalURL: "https://del.com"}
-	repo.Create(ctx, link) //nolint:errcheck
+	if err := repo.Create(ctx, link); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := repo.Delete(ctx, "del0001", 2); err != nil {
 		t.Fatalf("delete: %v", err)
@@ -170,7 +177,7 @@ func TestLinkMySQL_ListByUser(t *testing.T) {
 	repo := repository.NewLinkMySQL(db)
 	ctx := context.Background()
 
-	db.ExecContext(ctx, `INSERT INTO users (id, email, password_hash) VALUES (3, 'e@f.com', 'x')`) //nolint:errcheck
+	mustExec(t, db, `INSERT INTO users (id, email, password_hash) VALUES (3, 'e@f.com', 'x')`)
 	for i := 0; i < 5; i++ {
 		l := &service.Link{
 			ID:          int64(3000 + i),
@@ -178,7 +185,9 @@ func TestLinkMySQL_ListByUser(t *testing.T) {
 			ShortCode:   fmt.Sprintf("list%04d", i),
 			OriginalURL: "https://list.com",
 		}
-		repo.Create(ctx, l) //nolint:errcheck
+		if err := repo.Create(ctx, l); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	links, err := repo.ListByUser(ctx, 3, 0, 20)
@@ -189,7 +198,6 @@ func TestLinkMySQL_ListByUser(t *testing.T) {
 		t.Errorf("want 5 links, got %d", len(links))
 	}
 
-	// cursor: afterID=3002 → should return IDs 3003, 3004
 	links2, err := repo.ListByUser(ctx, 3, 3002, 20)
 	if err != nil {
 		t.Fatalf("list cursor: %v", err)
@@ -204,9 +212,11 @@ func TestLinkMySQL_BatchUpdateClicks(t *testing.T) {
 	repo := repository.NewLinkMySQL(db)
 	ctx := context.Background()
 
-	db.ExecContext(ctx, `INSERT INTO users (id, email, password_hash) VALUES (4, 'g@h.com', 'x')`) //nolint:errcheck
+	mustExec(t, db, `INSERT INTO users (id, email, password_hash) VALUES (4, 'g@h.com', 'x')`)
 	link := &service.Link{ID: 4000, UserID: 4, ShortCode: "click01", OriginalURL: "https://click.com"}
-	repo.Create(ctx, link) //nolint:errcheck
+	if err := repo.Create(ctx, link); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := repo.BatchUpdateClicks(ctx, map[string]int64{"click01": 42}); err != nil {
 		t.Fatalf("batch update: %v", err)
@@ -220,8 +230,6 @@ func TestLinkMySQL_BatchUpdateClicks(t *testing.T) {
 		t.Errorf("want 42 clicks, got %d", got.Clicks)
 	}
 }
-
-// --- Redis tests ---
 
 func TestLinkRedis_SetAndGet(t *testing.T) {
 	rdb := setupRedis(t)
@@ -256,7 +264,9 @@ func TestLinkRedis_Delete(t *testing.T) {
 	cache := repository.NewLinkRedis(rdb)
 	ctx := context.Background()
 
-	cache.Set(ctx, "todel", "https://x.com", time.Minute) //nolint:errcheck
+	if err := cache.Set(ctx, "todel", "https://x.com", time.Minute); err != nil {
+		t.Fatal(err)
+	}
 	if err := cache.Delete(ctx, "todel"); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
@@ -270,7 +280,7 @@ func TestLinkMySQL_GetByCode_ReturnsTimestamps(t *testing.T) {
 	repo := repository.NewLinkMySQL(db)
 	ctx := context.Background()
 
-	db.ExecContext(ctx, `INSERT INTO users (id, email, password_hash) VALUES (5, 'i@j.com', 'x')`) //nolint:errcheck
+	mustExec(t, db, `INSERT INTO users (id, email, password_hash) VALUES (5, 'i@j.com', 'x')`)
 	exp := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	link := &service.Link{ID: 5000, UserID: 5, ShortCode: "exp0001", OriginalURL: "https://exp.com", ExpiresAt: &exp}
 	if err := repo.Create(ctx, link); err != nil {
@@ -294,9 +304,11 @@ func TestLinkMySQL_ListByUser_ReturnsTimestamps(t *testing.T) {
 	repo := repository.NewLinkMySQL(db)
 	ctx := context.Background()
 
-	db.ExecContext(ctx, `INSERT INTO users (id, email, password_hash) VALUES (6, 'k@l.com', 'x')`) //nolint:errcheck
+	mustExec(t, db, `INSERT INTO users (id, email, password_hash) VALUES (6, 'k@l.com', 'x')`)
 	exp := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
-	repo.Create(ctx, &service.Link{ID: 6000, UserID: 6, ShortCode: "exp0002", OriginalURL: "https://exp.com", ExpiresAt: &exp}) //nolint:errcheck
+	if err := repo.Create(ctx, &service.Link{ID: 6000, UserID: 6, ShortCode: "exp0002", OriginalURL: "https://exp.com", ExpiresAt: &exp}); err != nil {
+		t.Fatal(err)
+	}
 
 	links, err := repo.ListByUser(ctx, 6, 0, 20)
 	if err != nil || len(links) != 1 {
@@ -329,7 +341,9 @@ func TestTokenRedis_ConsumeRefreshToken_OnlyOnce(t *testing.T) {
 	tokens := repository.NewTokenRedis(rdb)
 	ctx := context.Background()
 
-	tokens.StoreRefreshToken(ctx, "tid", 42, time.Minute, time.Now()) //nolint:errcheck
+	if err := tokens.StoreRefreshToken(ctx, "tid", 42, time.Minute, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	uid, err := tokens.ConsumeRefreshToken(ctx, "tid")
 	if err != nil || uid != 42 {
 		t.Fatalf("first consume: uid=%d err=%v", uid, err)
@@ -347,8 +361,12 @@ func TestTokenRedis_GetLockout(t *testing.T) {
 	if n, err := tokens.GetLockout(ctx, "a@b.com"); err != nil || n != 0 {
 		t.Fatalf("fresh lockout: n=%d err=%v", n, err)
 	}
-	tokens.IncrLockout(ctx, "a@b.com", time.Minute) //nolint:errcheck
-	tokens.IncrLockout(ctx, "a@b.com", time.Minute) //nolint:errcheck
+	if _, err := tokens.IncrLockout(ctx, "a@b.com", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tokens.IncrLockout(ctx, "a@b.com", time.Minute); err != nil {
+		t.Fatal(err)
+	}
 	if n, err := tokens.GetLockout(ctx, "a@b.com"); err != nil || n != 2 {
 		t.Errorf("after 2 incr: n=%d err=%v", n, err)
 	}
@@ -359,7 +377,7 @@ func TestLinkMySQL_Create_ExpiryAfter2038(t *testing.T) {
 	repo := repository.NewLinkMySQL(db)
 	ctx := context.Background()
 
-	db.ExecContext(ctx, `INSERT INTO users (id, email, password_hash) VALUES (7, 'm@n.com', 'x')`) //nolint:errcheck
+	mustExec(t, db, `INSERT INTO users (id, email, password_hash) VALUES (7, 'm@n.com', 'x')`)
 	exp := time.Date(2040, 1, 1, 0, 0, 0, 0, time.UTC)
 	if err := repo.Create(ctx, &service.Link{ID: 7000, UserID: 7, ShortCode: "y2040", OriginalURL: "https://x.com", ExpiresAt: &exp}); err != nil {
 		t.Fatalf("create with 2040 expiry: %v", err)
@@ -412,8 +430,6 @@ func TestLinkMySQL_ShortCodeIsCaseSensitive(t *testing.T) {
 	}
 }
 
-// --- password reset and session index ---
-
 func TestTokenRedis_PasswordReset_SingleUse(t *testing.T) {
 	cache := repository.NewTokenRedis(setupRedis(t))
 	ctx := context.Background()
@@ -450,7 +466,9 @@ func TestTokenRedis_PasswordReset_NewTokenInvalidatesOld(t *testing.T) {
 	cache := repository.NewTokenRedis(setupRedis(t))
 	ctx := context.Background()
 
-	cache.StorePasswordReset(ctx, "old", 7, time.Minute) //nolint:errcheck
+	if err := cache.StorePasswordReset(ctx, "old", 7, time.Minute); err != nil {
+		t.Fatal(err)
+	}
 	if err := cache.StorePasswordReset(ctx, "new", 7, time.Minute); err != nil {
 		t.Fatalf("store new: %v", err)
 	}
@@ -467,7 +485,9 @@ func TestTokenRedis_DeletePasswordReset(t *testing.T) {
 	cache := repository.NewTokenRedis(rdb)
 	ctx := context.Background()
 
-	cache.StorePasswordReset(ctx, "h", 8, time.Minute) //nolint:errcheck
+	if err := cache.StorePasswordReset(ctx, "h", 8, time.Minute); err != nil {
+		t.Fatal(err)
+	}
 	if err := cache.DeletePasswordReset(ctx, 8); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
@@ -492,7 +512,6 @@ func TestTokenRedis_AcquireResetSlot_Cooldown(t *testing.T) {
 		t.Error("cooldown must be per email")
 	}
 
-	// A failed attempt gives the slot back, so the user can retry at once.
 	if err := cache.ReleaseResetSlot(ctx, "a@x.com"); err != nil {
 		t.Fatalf("release: %v", err)
 	}
@@ -510,7 +529,7 @@ func TestTokenRedis_AcquireResetSlot_DailyCap(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("acquire %d: got (%v, %v), want (true, nil)", i, ok, err)
 		}
-		time.Sleep(5 * time.Millisecond) // let the 1 ms cooldown expire
+		time.Sleep(5 * time.Millisecond)
 	}
 	if ok, _ := cache.AcquireResetSlot(ctx, "v@x.com", time.Millisecond, 24*time.Hour, 3); ok {
 		t.Error("fourth acquire within the window: want false (daily cap)")
@@ -527,7 +546,9 @@ func TestTokenRedis_RevokeAllRefreshTokens(t *testing.T) {
 			t.Fatalf("store %s: %v", jti, err)
 		}
 	}
-	cache.StoreRefreshToken(ctx, "other-user", 100, time.Hour, time.Now()) //nolint:errcheck
+	if err := cache.StoreRefreshToken(ctx, "other-user", 100, time.Hour, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := cache.RevokeAllRefreshTokens(ctx, 99, time.Now(), time.Hour); err != nil {
 		t.Fatalf("revoke: %v", err)
@@ -550,8 +571,12 @@ func TestTokenRedis_ConsumeRefreshToken_RemovesFromIndex(t *testing.T) {
 	cache := repository.NewTokenRedis(rdb)
 	ctx := context.Background()
 
-	cache.StoreRefreshToken(ctx, "j1", 5, time.Hour, time.Now()) //nolint:errcheck
-	cache.StoreRefreshToken(ctx, "j2", 5, time.Hour, time.Now()) //nolint:errcheck
+	if err := cache.StoreRefreshToken(ctx, "j1", 5, time.Hour, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.StoreRefreshToken(ctx, "j2", 5, time.Hour, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := cache.ConsumeRefreshToken(ctx, "j1"); err != nil {
 		t.Fatalf("consume: %v", err)
 	}
@@ -588,9 +613,6 @@ func TestTokenRedis_StoreRefreshToken_BlockedAfterRevoke(t *testing.T) {
 	cache := repository.NewTokenRedis(setupRedis(t))
 	ctx := context.Background()
 
-	// A refresh or login that was authorised before the revoke (by an old
-	// refresh token or the old password) must not be able to store a token
-	// after it: that is the race between a refresh and a password reset.
 	authorisedBefore := time.Now()
 	revokedAt := authorisedBefore.Add(10 * time.Millisecond)
 	if err := cache.RevokeAllRefreshTokens(ctx, 31, revokedAt, time.Hour); err != nil {
@@ -617,12 +639,12 @@ func TestLinkMySQL_QuotaUsage(t *testing.T) {
 	repo := repository.NewLinkMySQL(db)
 	ctx := context.Background()
 
-	db.ExecContext(ctx, `INSERT INTO users (id, email, password_hash, quota_daily) VALUES (1, 'a@b.com', 'x', 5), (2, 'c@d.com', 'x', 100)`) //nolint:errcheck
+	mustExec(t, db, `INSERT INTO users (id, email, password_hash, quota_daily) VALUES (1, 'a@b.com', 'x', 5), (2, 'c@d.com', 'x', 100)`)
 	for _, l := range []*service.Link{
-		{ID: 10, UserID: 1, ShortCode: "old", OriginalURL: "https://e.com"},   // before sinceID
-		{ID: 20, UserID: 1, ShortCode: "new1", OriginalURL: "https://e.com"},  // counted
-		{ID: 30, UserID: 1, ShortCode: "new2", OriginalURL: "https://e.com"},  // counted
-		{ID: 40, UserID: 2, ShortCode: "other", OriginalURL: "https://e.com"}, // other user
+		{ID: 10, UserID: 1, ShortCode: "old", OriginalURL: "https://e.com"},
+		{ID: 20, UserID: 1, ShortCode: "new1", OriginalURL: "https://e.com"},
+		{ID: 30, UserID: 1, ShortCode: "new2", OriginalURL: "https://e.com"},
+		{ID: 40, UserID: 2, ShortCode: "other", OriginalURL: "https://e.com"},
 	} {
 		if err := repo.Create(ctx, l); err != nil {
 			t.Fatalf("create %s: %v", l.ShortCode, err)
@@ -637,7 +659,7 @@ func TestLinkMySQL_QuotaUsage(t *testing.T) {
 		t.Errorf("want used=2 limit=5 enabled, got %+v", q)
 	}
 
-	db.ExecContext(ctx, `UPDATE users SET disabled_at = UTC_TIMESTAMP() WHERE id = 1`) //nolint:errcheck
+	mustExec(t, db, `UPDATE users SET disabled_at = UTC_TIMESTAMP() WHERE id = 1`)
 	if q, err := repo.QuotaUsage(ctx, 1, 20); err != nil || !q.Disabled {
 		t.Errorf("want Disabled after disabling user, got %+v, %v", q, err)
 	}
@@ -658,7 +680,7 @@ func TestUserMySQL_GetByID_RoleAndDisabled(t *testing.T) {
 	if err != nil || u.Role != service.RoleUser || u.DisabledAt != nil {
 		t.Fatalf("want role user, not disabled; got %+v, %v", u, err)
 	}
-	db.ExecContext(ctx, `UPDATE users SET role='admin', disabled_at=UTC_TIMESTAMP() WHERE id=1`) //nolint:errcheck
+	mustExec(t, db, `UPDATE users SET role='admin', disabled_at=UTC_TIMESTAMP() WHERE id=1`)
 	u, err = repo.GetByEmail(ctx, "a@b.com")
 	if err != nil || u.Role != service.RoleAdmin || u.DisabledAt == nil {
 		t.Fatalf("want admin + disabled, got %+v, %v", u, err)
@@ -675,7 +697,11 @@ func TestOpenMySQL_SessionTimeZoneIsUTC(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start mysql container: %v", err)
 	}
-	t.Cleanup(func() { c.Terminate(ctx) }) //nolint:errcheck
+	t.Cleanup(func() {
+		if err := c.Terminate(ctx); err != nil {
+			t.Errorf("terminate container: %v", err)
+		}
+	})
 	host, err := c.Host(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -706,7 +732,7 @@ func TestLinkMySQL_GetByCode_DisabledFlags(t *testing.T) {
 	repo := repository.NewLinkMySQL(db)
 	ctx := context.Background()
 
-	db.ExecContext(ctx, `INSERT INTO users (id, email, password_hash) VALUES (1, 'a@b.com', 'x')`) //nolint:errcheck
+	mustExec(t, db, `INSERT INTO users (id, email, password_hash) VALUES (1, 'a@b.com', 'x')`)
 	if err := repo.Create(ctx, &service.Link{ID: 10, UserID: 1, ShortCode: "abc", OriginalURL: "https://e.com"}); err != nil {
 		t.Fatal(err)
 	}
@@ -715,8 +741,8 @@ func TestLinkMySQL_GetByCode_DisabledFlags(t *testing.T) {
 		t.Fatalf("want enabled link and owner, got %+v, %v", l, err)
 	}
 
-	db.ExecContext(ctx, `UPDATE links SET disabled_at = UTC_TIMESTAMP() WHERE id = 10`) //nolint:errcheck
-	db.ExecContext(ctx, `UPDATE users SET disabled_at = UTC_TIMESTAMP() WHERE id = 1`)  //nolint:errcheck
+	mustExec(t, db, `UPDATE links SET disabled_at = UTC_TIMESTAMP() WHERE id = 10`)
+	mustExec(t, db, `UPDATE users SET disabled_at = UTC_TIMESTAMP() WHERE id = 1`)
 	l, err = repo.GetByCode(ctx, "abc")
 	if err != nil || l.DisabledAt == nil || !l.OwnerDisabled {
 		t.Fatalf("want both flags set, got %+v, %v", l, err)
@@ -751,7 +777,7 @@ func TestLinkMySQL_BatchUpdateClicks_DailyRows(t *testing.T) {
 	repo := repository.NewLinkMySQL(db)
 	ctx := context.Background()
 
-	db.ExecContext(ctx, `INSERT INTO users (id, email, password_hash) VALUES (1, 'a@b.com', 'x')`) //nolint:errcheck
+	mustExec(t, db, `INSERT INTO users (id, email, password_hash) VALUES (1, 'a@b.com', 'x')`)
 	for _, l := range []*service.Link{
 		{ID: 10, UserID: 1, ShortCode: "a", OriginalURL: "https://e.com"},
 		{ID: 20, UserID: 1, ShortCode: "b", OriginalURL: "https://e.com"},
@@ -761,7 +787,6 @@ func TestLinkMySQL_BatchUpdateClicks_DailyRows(t *testing.T) {
 		}
 	}
 
-	// "gone" has no link row: deleted between the click and the batch.
 	if err := repo.BatchUpdateClicks(ctx, map[string]int64{"a": 3, "b": 1, "gone": 5}); err != nil {
 		t.Fatalf("batch 1: %v", err)
 	}
@@ -810,11 +835,11 @@ func TestAnalyticsDaily_UpsertDoesNotBlockNewRowInGap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer txA.Rollback() //nolint:errcheck
+	defer func() { _ = txA.Rollback() }()
 	if _, err := txA.ExecContext(ctx, `UPDATE links SET clicks = clicks + 1 WHERE short_code = 'a'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := txA.ExecContext(ctx, upsert, 1, "a", 1); err != nil { // duplicate of (20, today)
+	if _, err := txA.ExecContext(ctx, upsert, 1, "a", 1); err != nil {
 		t.Fatal(err)
 	}
 
@@ -822,13 +847,13 @@ func TestAnalyticsDaily_UpsertDoesNotBlockNewRowInGap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer txB.Rollback() //nolint:errcheck
+	defer func() { _ = txB.Rollback() }()
 	if _, err := txB.ExecContext(ctx, `UPDATE links SET clicks = clicks + 1 WHERE short_code = 'b'`); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := txB.ExecContext(ctx, upsert, 1, "b", 1) // new row (16, today), between 10 and 20
+		_, err := txB.ExecContext(ctx, upsert, 1, "b", 1)
 		done <- err
 	}()
 	select {
@@ -837,8 +862,8 @@ func TestAnalyticsDaily_UpsertDoesNotBlockNewRowInGap(t *testing.T) {
 			t.Fatalf("B's upsert: %v", err)
 		}
 	case <-time.After(3 * time.Second):
-		txA.Rollback() //nolint:errcheck // release A so B's goroutine can finish
-		<-done         //nolint:errcheck // only waiting for the goroutine to exit
-		t.Fatal("B's insert of a new day row is blocked by A's upsert of a neighbouring row (gap lock): two workers can deadlock")
+		_ = txA.Rollback()
+		err := <-done
+		t.Fatalf("B's insert of a new day row is blocked by A's upsert of a neighbouring row (gap lock): two workers can deadlock (B returned %v after A rolled back)", err)
 	}
 }

@@ -117,7 +117,9 @@ flushes what it has before returning, so nothing already received is lost.
 
 **Logging.** When a flush fails, one error line lists the `request_ids` of
 the pending deliveries (non-empty ones only, at most 500). A successful flush
-logs nothing new.
+logs nothing new. Every consumer settles deliveries through `ack` and `nack`,
+which log a failed ack or nack at warn (for example, the channel closed);
+RabbitMQ then redelivers the message.
 
 **Metrics.** `shortlink_worker_messages_total{queue,result}` counts every
 settled delivery: `ack`; `nack` (requeued for one retry); `dlq` (nacked

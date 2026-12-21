@@ -5,9 +5,6 @@ import (
 	"strings"
 )
 
-// CORS returns middleware that enforces a same-origin policy by default.
-// allowedOrigins is a set of permitted origins (e.g. "https://app.example.com").
-// An empty set means no cross-origin requests are allowed.
 func CORS(allowedOrigins []string) func(http.Handler) http.Handler {
 	allowed := make(map[string]struct{}, len(allowedOrigins))
 	for _, o := range allowedOrigins {

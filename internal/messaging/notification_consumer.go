@@ -13,21 +13,16 @@ import (
 
 const notificationPrefetch = 50
 
-// NotificationConsumer drains the notifications queue and stores each event
-// as a row in the notifications table.
 type NotificationConsumer struct {
 	ch   *amqp.Channel
 	repo service.NotificationRepository
 	log  *zap.Logger
 }
 
-// NewNotificationConsumer constructs a NotificationConsumer.
 func NewNotificationConsumer(ch *amqp.Channel, repo service.NotificationRepository, log *zap.Logger) *NotificationConsumer {
 	return &NotificationConsumer{ch: ch, repo: repo, log: log}
 }
 
-// Start consumes the notifications queue. It blocks until ctx is cancelled or
-// the channel is closed.
 func (c *NotificationConsumer) Start(ctx context.Context) error {
 	if err := c.ch.Qos(notificationPrefetch, 0, false); err != nil {
 		return err
@@ -49,9 +44,6 @@ func (c *NotificationConsumer) Start(ctx context.Context) error {
 	}
 }
 
-// handle settles one delivery. Malformed messages are dead-lettered at once;
-// insert failures are retried once, then dead-lettered (link.expiring is
-// dropped instead, since the scanner republishes it).
 func (c *NotificationConsumer) handle(ctx context.Context, d amqp.Delivery) {
 	typ, ok := service.NotificationTypeForRoute(d.RoutingKey)
 	if !ok {
@@ -85,23 +77,18 @@ func (c *NotificationConsumer) handle(ctx context.Context, d amqp.Delivery) {
 		return
 	}
 
-	// Insert ignores shutdown: a delivery already taken finishes, so a
-	// cancelled ctx cannot fail it and push a redelivery to the DLQ.
 	if err := c.repo.Insert(context.WithoutCancel(ctx), n, evt.DedupeKey); err != nil {
 		c.log.Error("insert notification", zap.Error(err), zap.String("dedupe_key", evt.DedupeKey), ridField(requestIDOf(d)))
-		// The expiry scanner publishes link.expiring again on its next scan
-		// while no row exists, so a second failure drops the event instead of
-		// adding a copy to the DLQ every scan.
 		if d.Redelivered && typ == service.NotificationLinkExpiring {
-			d.Ack(false) //nolint:errcheck
+			ack(c.log, d)
 			metrics.WorkerMessage(QueueNotifications, "ack", 1)
 			return
 		}
-		d.Nack(false, !d.Redelivered) //nolint:errcheck
+		nack(c.log, d, !d.Redelivered)
 		metrics.WorkerMessage(QueueNotifications, nackResult(d), 1)
 		return
 	}
-	d.Ack(false) //nolint:errcheck
+	ack(c.log, d)
 	metrics.WorkerMessage(QueueNotifications, "ack", 1)
 	c.log.Info("notification stored", zap.String("routing_key", d.RoutingKey), ridField(requestIDOf(d)))
 }
@@ -113,6 +100,6 @@ func (c *NotificationConsumer) reject(d amqp.Delivery, reason string) {
 		ridField(requestIDOf(d)),
 		zap.ByteString("body", d.Body),
 	)
-	d.Nack(false, false) //nolint:errcheck
+	nack(c.log, d, false)
 	metrics.WorkerMessage(QueueNotifications, "dlq", 1)
 }

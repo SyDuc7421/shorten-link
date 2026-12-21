@@ -127,7 +127,7 @@ func TestNotificationConsumer_RetriesOnceThenDLQ(t *testing.T) {
 }
 
 func TestNotificationConsumer_DuplicateIsAcked(t *testing.T) {
-	repo := &fakeNotifRepo{} // Insert returns nil, as the ON DUPLICATE KEY no-op does for a duplicate
+	repo := &fakeNotifRepo{}
 	ack := &fakeAck{}
 	newTestNotifConsumer(repo).handle(context.Background(), amqp.Delivery{
 		Acknowledger: ack, RoutingKey: service.RoutePasswordChanged,
@@ -162,9 +162,6 @@ func TestNotificationConsumer_InFlightDeliveryFinishesAfterCancel(t *testing.T) 
 	}
 }
 
-// The expiry scanner republishes link.expiring until a row exists, so a
-// failed insert is dropped instead of dead-lettered: the DLQ would otherwise
-// gain a copy every scan.
 func TestNotificationConsumer_ExpiringInsertFailureIsDroppedNotDLQ(t *testing.T) {
 	repo := &fakeNotifRepo{err: errors.New("db down")}
 	c := newTestNotifConsumer(repo)

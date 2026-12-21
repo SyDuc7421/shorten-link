@@ -14,8 +14,6 @@ import (
 	"github.com/april/shorten-link/internal/service"
 )
 
-// AdminServicer is the subset of AdminService used by handlers.
-// Defined here (consumer site) so handlers can be tested with a mock.
 type AdminServicer interface {
 	Me(ctx context.Context, userID int64) (*service.User, error)
 	ListUsers(ctx context.Context, f service.UserFilter) ([]*service.AdminUser, error)
@@ -31,19 +29,15 @@ type AdminServicer interface {
 	Stats(ctx context.Context, days int) (*service.Stats, error)
 }
 
-// AdminHandler holds the HTTP handlers under /api/admin.
 type AdminHandler struct {
 	svc     AdminServicer
 	baseURL string
 }
 
-// NewAdminHandler constructs an AdminHandler.
 func NewAdminHandler(svc AdminServicer, baseURL string) *AdminHandler {
 	return &AdminHandler{svc: svc, baseURL: strings.TrimRight(baseURL, "/")}
 }
 
-// Register mounts the admin routes. Every route runs requireAuth, then
-// requireAdmin.
 func (h *AdminHandler) Register(mux *http.ServeMux, requireAuth, requireAdmin func(http.Handler) http.Handler) {
 	guard := func(fn http.HandlerFunc) http.Handler { return requireAuth(requireAdmin(fn)) }
 
@@ -61,9 +55,7 @@ func (h *AdminHandler) Register(mux *http.ServeMux, requireAuth, requireAdmin fu
 	mux.Handle("GET /api/admin/stats", guard(h.Stats))
 }
 
-// --- JSON shapes. IDs are strings: snowflake IDs exceed 2^53, which a
-// JavaScript number cannot hold exactly. ---
-
+// Snowflake IDs exceed 2^53, which a JavaScript number cannot hold exactly.
 func idString(id int64) string { return strconv.FormatInt(id, 10) }
 
 func adminUserJSON(u *service.AdminUser, detail bool) map[string]any {
@@ -102,7 +94,7 @@ func (h *AdminHandler) adminLinkJSON(l *service.AdminLink) map[string]any {
 }
 
 func auditJSON(e *service.AuditEntry) map[string]any {
-	var actor any // null for system (CLI) entries
+	var actor any
 	if e.ActorID != 0 {
 		actor = map[string]any{"id": idString(e.ActorID), "email": e.ActorEmail}
 	}
@@ -121,9 +113,6 @@ func auditJSON(e *service.AuditEntry) map[string]any {
 	}
 }
 
-// trimPage takes up to size+1 rows, newest first. If the extra row is there,
-// an older page exists: it is dropped and the cursor is the last kept row's
-// ID. Otherwise the cursor is "", even when the page is exactly full.
 func trimPage[T any](rows []T, size int, id func(T) int64) ([]T, string) {
 	if len(rows) <= size {
 		return rows, ""
@@ -132,9 +121,6 @@ func trimPage[T any](rows []T, size int, id func(T) int64) ([]T, string) {
 	return rows, idString(id(rows[size-1]))
 }
 
-// --- input helpers ---
-
-// errBadParam carries a 400 message.
 type errBadParam string
 
 func (e errBadParam) Error() string { return string(e) }
@@ -162,13 +148,11 @@ func parseEnum(raw, name string, allowed ...string) (string, error) {
 	return "", errBadParam(fmt.Sprintf("%s must be one of %s", name, strings.Join(allowed, ", ")))
 }
 
-// actor returns the signed-in admin's ID; RequireAuth guarantees it is set.
 func actor(r *http.Request) int64 {
 	id, _ := ctxkey.UserID(r.Context())
 	return id
 }
 
-// decodeOptional decodes a JSON body into v. An empty body is allowed.
 func decodeOptional(w http.ResponseWriter, r *http.Request, v any) bool {
 	err := json.NewDecoder(r.Body).Decode(v)
 	if errors.Is(err, io.EOF) {
@@ -184,7 +168,6 @@ func decodeOptional(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
-// writeAdminError maps service errors to status codes.
 func writeAdminError(w http.ResponseWriter, err error, notFoundMsg string) {
 	var bad errBadParam
 	switch {
@@ -205,9 +188,6 @@ func writeAdminError(w http.ResponseWriter, err error, notFoundMsg string) {
 	}
 }
 
-// --- handlers ---
-
-// Me handles GET /api/admin/me
 func (h *AdminHandler) Me(w http.ResponseWriter, r *http.Request) {
 	u, err := h.svc.Me(r.Context(), actor(r))
 	if err != nil {
@@ -217,7 +197,6 @@ func (h *AdminHandler) Me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": idString(u.ID), "email": u.Email, "role": u.Role})
 }
 
-// ListUsers handles GET /api/admin/users
 func (h *AdminHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	before, err := parseIDParam(q.Get("cursor"), "cursor")
@@ -246,7 +225,6 @@ func (h *AdminHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// userAction parses {id}, runs fn and writes the user detail.
 func (h *AdminHandler) userAction(w http.ResponseWriter, r *http.Request, fn func(id int64) (*service.AdminUser, error)) {
 	id, err := parseIDParam(r.PathValue("id"), "id")
 	if err != nil {
@@ -261,12 +239,10 @@ func (h *AdminHandler) userAction(w http.ResponseWriter, r *http.Request, fn fun
 	writeJSON(w, http.StatusOK, adminUserJSON(u, true))
 }
 
-// GetUser handles GET /api/admin/users/{id}
 func (h *AdminHandler) GetUser(w http.ResponseWriter, r *http.Request) {
 	h.userAction(w, r, func(id int64) (*service.AdminUser, error) { return h.svc.GetUser(r.Context(), id) })
 }
 
-// PatchUser handles PATCH /api/admin/users/{id}
 func (h *AdminHandler) PatchUser(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		QuotaDaily *int   `json:"quota_daily"`
@@ -288,7 +264,6 @@ type reasonBody struct {
 	Reason string `json:"reason"`
 }
 
-// DisableUser handles POST /api/admin/users/{id}/disable
 func (h *AdminHandler) DisableUser(w http.ResponseWriter, r *http.Request) {
 	var body reasonBody
 	if !decodeOptional(w, r, &body) {
@@ -299,7 +274,6 @@ func (h *AdminHandler) DisableUser(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// EnableUser handles POST /api/admin/users/{id}/enable
 func (h *AdminHandler) EnableUser(w http.ResponseWriter, r *http.Request) {
 	var body reasonBody
 	if !decodeOptional(w, r, &body) {
@@ -310,7 +284,6 @@ func (h *AdminHandler) EnableUser(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ListLinks handles GET /api/admin/links
 func (h *AdminHandler) ListLinks(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	before, err := parseIDParam(q.Get("cursor"), "cursor")
@@ -344,12 +317,10 @@ func (h *AdminHandler) ListLinks(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// DisableLink handles POST /api/admin/links/{code}/disable
 func (h *AdminHandler) DisableLink(w http.ResponseWriter, r *http.Request) {
 	h.linkAction(w, r, h.svc.DisableLink)
 }
 
-// EnableLink handles POST /api/admin/links/{code}/enable
 func (h *AdminHandler) EnableLink(w http.ResponseWriter, r *http.Request) {
 	h.linkAction(w, r, h.svc.EnableLink)
 }
@@ -368,7 +339,6 @@ func (h *AdminHandler) linkAction(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, http.StatusOK, h.adminLinkJSON(link))
 }
 
-// DeleteLink handles DELETE /api/admin/links/{code}
 func (h *AdminHandler) DeleteLink(w http.ResponseWriter, r *http.Request) {
 	var body reasonBody
 	if !decodeOptional(w, r, &body) {
@@ -381,7 +351,6 @@ func (h *AdminHandler) DeleteLink(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ListAudit handles GET /api/admin/audit
 func (h *AdminHandler) ListAudit(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	before, err := parseIDParam(q.Get("cursor"), "cursor")
@@ -415,7 +384,6 @@ func (h *AdminHandler) ListAudit(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// Stats handles GET /api/admin/stats?days=
 func (h *AdminHandler) Stats(w http.ResponseWriter, r *http.Request) {
 	days := service.DefaultStatsDays
 	if raw := r.URL.Query().Get("days"); raw != "" {

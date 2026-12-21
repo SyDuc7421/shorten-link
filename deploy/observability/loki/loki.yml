@@ -1,4 +1,4 @@
-# Loki single binary, filesystem storage. Started with -config.expand-env=true.
+# The ${...} values need Loki's -config.expand-env=true.
 auth_enabled: false
 
 server:

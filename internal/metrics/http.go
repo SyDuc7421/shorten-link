@@ -10,13 +10,9 @@ import (
 
 type holderKey struct{}
 
-// routeHolder carries the matched ServeMux pattern from the inner handler back
-// to Middleware. Under http.TimeoutHandler the inner handler runs in another
-// goroutine, so access is atomic.
+// Under http.TimeoutHandler the inner handler runs in another goroutine.
 type routeHolder struct{ pattern atomic.Pointer[string] }
 
-// statusWriter records the status code. It embeds the ResponseWriter, so
-// Unwrap lets http.ResponseController reach the real one.
 type statusWriter struct {
 	http.ResponseWriter
 	status int
@@ -36,11 +32,9 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
+// Unwrap lets http.ResponseController reach the underlying writer.
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// Middleware is the outermost HTTP wrapper. It counts requests and times them
-// by method, route pattern and status. The route comes from RecordRoute; a
-// request no pattern matched is labelled "unmatched".
 func Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		holder := &routeHolder{}
@@ -67,12 +61,6 @@ func Middleware(next http.Handler) http.Handler {
 	})
 }
 
-// RecordRoute sits just inside TimeoutHandler. It reads the pattern mux would
-// match into the holder, then calls next (the rest of the chain, ending in mux).
-// The holder is filled before anything else runs, so requests cut off by
-// TimeoutHandler or rejected before the mux (429, 413, CORS) still have their
-// route. mux is only asked for the pattern, never served directly, so path
-// values are populated by the mux inside next.
 func RecordRoute(mux *http.ServeMux, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// CONNECT is skipped: for a trailing-slash redirect ServeMux returns the

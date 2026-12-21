@@ -18,7 +18,11 @@ func setupRedis(t *testing.T) *redis.Client {
 	if err != nil {
 		t.Fatalf("start redis container: %v", err)
 	}
-	t.Cleanup(func() { c.Terminate(ctx) }) //nolint:errcheck
+	t.Cleanup(func() {
+		if err := c.Terminate(ctx); err != nil {
+			t.Errorf("terminate container: %v", err)
+		}
+	})
 	addr, err := c.ConnectionString(ctx)
 	if err != nil {
 		t.Fatalf("redis connection string: %v", err)
@@ -28,8 +32,6 @@ func setupRedis(t *testing.T) *redis.Client {
 	return rdb
 }
 
-// countUntilLimited sends requests to path from one IP and returns how many got
-// through before the first 429 (or n if none was limited).
 func countUntilLimited(h http.Handler, method, path string, n int) int {
 	for i := 0; i < n; i++ {
 		req := httptest.NewRequest(method, path, nil)

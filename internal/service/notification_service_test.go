@@ -9,7 +9,6 @@ import (
 	"github.com/april/shorten-link/internal/service"
 )
 
-// fakeNotifRepo records the arguments the service passes to the repository.
 type fakeNotifRepo struct {
 	service.NotificationRepository
 	gotUser, gotBefore int64
@@ -39,7 +38,6 @@ func TestNotificationService_List(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// one extra row is asked for, to tell whether an older page exists
 	if repo.gotUser != 7 || repo.gotBefore != 50 || repo.gotLimit != service.NotificationPageSize+1 {
 		t.Errorf("repo args: user=%d before=%d limit=%d", repo.gotUser, repo.gotBefore, repo.gotLimit)
 	}
@@ -62,7 +60,6 @@ func TestNotificationService_ListHasMore(t *testing.T) {
 		t.Errorf("more=%v items=%d, want true and %d", page.HasMore, len(page.Items), service.NotificationPageSize)
 	}
 
-	// exactly one page: no next page
 	page, _ = service.NewNotificationService(&fakeNotifRepo{rows: rows[:service.NotificationPageSize]}).List(context.Background(), 7, 0)
 	if page.HasMore || len(page.Items) != service.NotificationPageSize {
 		t.Errorf("exact page: more=%v items=%d", page.HasMore, len(page.Items))

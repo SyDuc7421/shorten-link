@@ -29,7 +29,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "failed to initialize logger: %v\n", err)
 		os.Exit(1)
 	}
-	defer log.Sync() //nolint:errcheck
+	defer func() { _ = log.Sync() }()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -59,14 +59,12 @@ func main() {
 
 	repo := repository.NewLinkMySQL(db)
 
-	// click consumer channel
 	clickCh, err := mqConn.Channel()
 	if err != nil {
 		log.Fatal("failed to open click consumer channel", zap.Error(err))
 	}
 	defer clickCh.Close()
 
-	// DLQ consumer channel
 	dlqCh, err := mqConn.Channel()
 	if err != nil {
 		log.Fatal("failed to open DLQ consumer channel", zap.Error(err))
@@ -76,7 +74,6 @@ func main() {
 	clickConsumer := messaging.NewClickConsumer(clickCh, repo, log)
 	dlqConsumer := messaging.NewDLQConsumer(dlqCh, messaging.QueueDLQ, log)
 
-	// notification consumer and its DLQ consumer
 	notifCh, err := mqConn.Channel()
 	if err != nil {
 		log.Fatal("failed to open notification consumer channel", zap.Error(err))
@@ -92,8 +89,6 @@ func main() {
 	notifConsumer := messaging.NewNotificationConsumer(notifCh, repository.NewNotificationMySQL(db), log)
 	notifDLQConsumer := messaging.NewDLQConsumer(notifDLQCh, messaging.QueueNotificationsDLQ, log)
 
-	// The scanner publishes link.expiring. Like the server, the worker keeps
-	// running if a publish fails; the next scan retries.
 	pub := messaging.NewPublisher(cfg.DialRabbitMQ, log)
 	defer pub.Close()
 	metrics.RegisterPublisherConnected(pub.Connected)
@@ -130,18 +125,15 @@ func main() {
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 
 	failed := waitForShutdown(log, quit, errc, cancel, 5)
-	<-metricsStopped // ctx is cancelled by now; Serve's own shutdown is capped at 5s
+	<-metricsStopped
 	if failed {
 		log.Error("worker stopped after consumer failure")
-		log.Sync() //nolint:errcheck // os.Exit skips deferred Sync
+		_ = log.Sync()
 		os.Exit(1)
 	}
 	log.Info("worker stopped")
 }
 
-// waitForShutdown blocks until a signal arrives or any consumer exits, then
-// cancels ctx and waits for all n consumers to return. It reports failed=true
-// when a consumer exited on its own, so the process can exit non-zero.
 func waitForShutdown(log *zap.Logger, quit <-chan os.Signal, errc <-chan error, cancel context.CancelFunc, n int) (failed bool) {
 	remaining := n
 	select {
@@ -155,7 +147,6 @@ func waitForShutdown(log *zap.Logger, quit <-chan os.Signal, errc <-chan error, 
 		cancel()
 	}
 
-	// drain the consumers still running
 	for i := 0; i < remaining; i++ {
 		if err := <-errc; err != nil {
 			log.Error("consumer shutdown error", zap.Error(err))

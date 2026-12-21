@@ -63,7 +63,6 @@ func TestNotificationConsumer_LogsRequestID(t *testing.T) {
 		t.Errorf("fields = %v", f)
 	}
 
-	// rejected message: warn line gains request_id
 	core2, logs2 := observer.New(zap.WarnLevel)
 	c2 := &NotificationConsumer{repo: &fakeNotifRepo{}, log: zap.New(core2)}
 	c2.handle(context.Background(), amqp.Delivery{

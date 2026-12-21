@@ -11,9 +11,6 @@ import (
 	"github.com/april/shorten-link/pkg/idgen"
 )
 
-// AdminService implements the admin operations: managing users and links and
-// reading the audit log. Writes are audited by the repository; this layer
-// validates input and keeps sessions and the redirect cache in step.
 type AdminService struct {
 	repo   AdminRepository
 	users  UserRepository
@@ -22,9 +19,6 @@ type AdminService struct {
 	pub    Publisher
 }
 
-// NewAdminService constructs an AdminService. cache and tokens may be nil for
-// callers that only use SetAdmin (the CLI). pub receives the link disable and
-// enable events.
 func NewAdminService(repo AdminRepository, users UserRepository, cache LinkCache, tokens TokenCache, pub Publisher) *AdminService {
 	return &AdminService{repo: repo, users: users, cache: cache, tokens: tokens, pub: pub}
 }
@@ -36,7 +30,6 @@ func checkReason(reason string) error {
 	return nil
 }
 
-// Me returns the signed-in user.
 func (s *AdminService) Me(ctx context.Context, userID int64) (*User, error) {
 	u, err := s.users.GetByID(ctx, userID)
 	if err != nil {
@@ -45,9 +38,6 @@ func (s *AdminService) Me(ctx context.Context, userID int64) (*User, error) {
 	return u, nil
 }
 
-// IsActiveAdmin reports whether userID is an admin whose account is enabled.
-// It reads the database every time, so revoking an admin takes effect on
-// their next request.
 func (s *AdminService) IsActiveAdmin(ctx context.Context, userID int64) (bool, error) {
 	u, err := s.users.GetByID(ctx, userID)
 	if errors.Is(err, ErrNotFound) {
@@ -59,8 +49,6 @@ func (s *AdminService) IsActiveAdmin(ctx context.Context, userID int64) (bool, e
 	return u.Role == RoleAdmin && u.DisabledAt == nil, nil
 }
 
-// --- users ---
-
 func (s *AdminService) ListUsers(ctx context.Context, f UserFilter) ([]*AdminUser, error) {
 	users, err := s.repo.ListUsers(ctx, f)
 	if err != nil {
@@ -69,8 +57,6 @@ func (s *AdminService) ListUsers(ctx context.Context, f UserFilter) ([]*AdminUse
 	return users, nil
 }
 
-// GetUser returns a user with their link count, links created today (UTC)
-// and total clicks.
 func (s *AdminService) GetUser(ctx context.Context, id int64) (*AdminUser, error) {
 	midnight := time.Now().UTC().Truncate(24 * time.Hour)
 	u, err := s.repo.GetUser(ctx, id, idgen.MinIDAt(midnight))
@@ -93,9 +79,6 @@ func (s *AdminService) SetQuota(ctx context.Context, actorID, userID int64, quot
 	return s.GetUser(ctx, userID)
 }
 
-// DisableUser disables the account, ends all its sessions and stops its links
-// redirecting. The session and cache steps run even when the account was
-// already disabled, so retrying after a partial failure finishes the job.
 func (s *AdminService) DisableUser(ctx context.Context, actorID, userID int64, reason string) (*AdminUser, error) {
 	if actorID == userID {
 		return nil, ErrSelfDisable
@@ -115,8 +98,6 @@ func (s *AdminService) DisableUser(ctx context.Context, actorID, userID int64, r
 	return s.GetUser(ctx, userID)
 }
 
-// EnableUser re-enables the account. Its links redirect again, except those
-// an admin disabled one by one; the purge removes cached !disabled markers.
 func (s *AdminService) EnableUser(ctx context.Context, actorID, userID int64, reason string) (*AdminUser, error) {
 	if err := checkReason(reason); err != nil {
 		return nil, err
@@ -130,8 +111,6 @@ func (s *AdminService) EnableUser(ctx context.Context, actorID, userID int64, re
 	return s.GetUser(ctx, userID)
 }
 
-// purgeUserLinks drops the cached redirect of every link the user owns, so the
-// next click reads the current disabled state from MySQL.
 func (s *AdminService) purgeUserLinks(ctx context.Context, userID int64) error {
 	codes, err := s.repo.LinkCodesByUser(ctx, userID)
 	if err != nil {
@@ -142,8 +121,6 @@ func (s *AdminService) purgeUserLinks(ctx context.Context, userID int64) error {
 	}
 	return nil
 }
-
-// --- links ---
 
 func (s *AdminService) ListLinks(ctx context.Context, f LinkFilter) ([]*AdminLink, error) {
 	links, err := s.repo.ListLinks(ctx, f)
@@ -181,7 +158,6 @@ func (s *AdminService) setLinkDisabled(ctx context.Context, actorID int64, code 
 		if disabled {
 			route, prefix = RouteLinkDisabled, "disabled:"
 		}
-		// The admin's reason stays out of the event on purpose.
 		publishAsync(ctx, s.pub, route, NotificationEvent{
 			DedupeKey:  prefix + uuid.NewString(),
 			UserID:     link.OwnerID,
@@ -206,10 +182,6 @@ func (s *AdminService) DeleteLink(ctx context.Context, actorID int64, code, reas
 	return nil
 }
 
-// --- stats ---
-
-// Stats returns totals, one entry per UTC day for the last `days` days ending
-// today (oldest first, zeros where nothing happened) and the top links.
 func (s *AdminService) Stats(ctx context.Context, days int) (*Stats, error) {
 	if days < 1 || days > MaxStatsDays {
 		return nil, ErrInvalidDays
@@ -221,7 +193,7 @@ func (s *AdminService) Stats(ctx context.Context, days int) (*Stats, error) {
 		return nil, fmt.Errorf("service: stats: %w", err)
 	}
 
-	found := make(map[int64]DayStats, len(st.Daily)) // keyed by Unix seconds of the UTC midnight
+	found := make(map[int64]DayStats, len(st.Daily))
 	for _, d := range st.Daily {
 		found[d.Date.Unix()] = d
 	}
@@ -235,8 +207,6 @@ func (s *AdminService) Stats(ctx context.Context, days int) (*Stats, error) {
 	return st, nil
 }
 
-// --- audit and roles ---
-
 func (s *AdminService) ListAudit(ctx context.Context, f AuditFilter) ([]*AuditEntry, error) {
 	entries, err := s.repo.ListAudit(ctx, f)
 	if err != nil {
@@ -245,10 +215,6 @@ func (s *AdminService) ListAudit(ctx context.Context, f AuditFilter) ([]*AuditEn
 	return entries, nil
 }
 
-// CreateAdmin makes email an admin, creating the account with password if it
-// does not exist yet. For an existing account it only grants the role and
-// leaves the password alone (password may then be empty). Used by the CLI to
-// seed the first admin; created reports whether a new account was made.
 func (s *AdminService) CreateAdmin(ctx context.Context, id int64, email, password string) (created bool, err error) {
 	email = normalizeEmail(email)
 	_, err = s.users.GetByEmail(ctx, email)
@@ -273,8 +239,6 @@ func (s *AdminService) CreateAdmin(ctx context.Context, id int64, email, passwor
 	return true, nil
 }
 
-// SetAdmin grants (admin=true) or revokes the admin role by email. Used by the
-// CLI; the audit row has actor 0 (system).
 func (s *AdminService) SetAdmin(ctx context.Context, email string, admin bool) (bool, error) {
 	role := RoleUser
 	if admin {

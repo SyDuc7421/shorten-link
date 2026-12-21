@@ -25,7 +25,11 @@ func setupRabbit(t *testing.T) (*tcrabbit.RabbitMQContainer, func() (*amqp.Conne
 	if err != nil {
 		t.Fatalf("start rabbitmq container: %v", err)
 	}
-	t.Cleanup(func() { c.Terminate(ctx) }) //nolint:errcheck
+	t.Cleanup(func() {
+		if err := c.Terminate(ctx); err != nil {
+			t.Errorf("terminate container: %v", err)
+		}
+	})
 
 	dial := func() (*amqp.Connection, error) {
 		url, err := c.AmqpURL(ctx)
@@ -37,9 +41,6 @@ func setupRabbit(t *testing.T) (*tcrabbit.RabbitMQContainer, func() (*amqp.Conne
 	return c, dial
 }
 
-// setReconnectDelay overrides the package default for one test and restores it
-// afterwards. Publishers copy the value at construction, so their loops never
-// read the global.
 func setReconnectDelay(t *testing.T, d time.Duration) {
 	t.Helper()
 	old := reconnectDelay
@@ -47,7 +48,6 @@ func setReconnectDelay(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { reconnectDelay = old })
 }
 
-// eventually retries f until it returns nil or the timeout passes.
 func eventually(t *testing.T, timeout time.Duration, what string, f func() error) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -63,7 +63,6 @@ func eventually(t *testing.T, timeout time.Duration, what string, f func() error
 	}
 }
 
-// requireDelivered checks that a click event with the given code is in the clicks queue.
 func requireDelivered(t *testing.T, dial func() (*amqp.Connection, error), code string) {
 	t.Helper()
 	conn, err := dial()

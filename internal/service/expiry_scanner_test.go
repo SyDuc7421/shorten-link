@@ -45,7 +45,7 @@ type publishedEvent struct {
 type recordingPub struct {
 	mu      sync.Mutex
 	got     []publishedEvent
-	failFor map[int64]bool // link ids whose publish fails
+	failFor map[int64]bool
 }
 
 func (p *recordingPub) Publish(_ context.Context, key string, payload any) error {

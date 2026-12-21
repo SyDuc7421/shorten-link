@@ -21,12 +21,10 @@ type adminMySQL struct {
 	db *sqlx.DB
 }
 
-// NewAdminMySQL returns an AdminRepository backed by MySQL.
 func NewAdminMySQL(db *sqlx.DB) service.AdminRepository {
 	return &adminMySQL{db: db}
 }
 
-// filter collects WHERE conditions and their arguments in order.
 type filter struct {
 	conds []string
 	args  []any
@@ -44,8 +42,6 @@ func (f *filter) where() string {
 	return "WHERE " + strings.Join(f.conds, " AND ")
 }
 
-// containsPattern turns q into a LIKE pattern matching q anywhere, with LIKE's
-// own wildcards in q escaped so they match literally.
 func containsPattern(q string) string {
 	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	return "%" + r.Replace(q) + "%"
@@ -64,8 +60,7 @@ func (r *adminMySQL) inTx(ctx context.Context, fn func(tx *sqlx.Tx) error) error
 		return fmt.Errorf("repository: begin tx: %w", err)
 	}
 	if err := fn(tx); err != nil {
-		tx.Rollback() //nolint:errcheck
-		return err
+		return rollback(tx, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("repository: commit: %w", err)
@@ -73,8 +68,13 @@ func (r *adminMySQL) inTx(ctx context.Context, fn func(tx *sqlx.Tx) error) error
 	return nil
 }
 
-// auditMeta builds the metadata JSON: extra fields plus reason when not empty.
-// It returns nil (SQL NULL) when there is nothing to store.
+func rollback(tx *sqlx.Tx, err error) error {
+	if rbErr := tx.Rollback(); rbErr != nil {
+		return errors.Join(err, fmt.Errorf("repository: rollback: %w", rbErr))
+	}
+	return err
+}
+
 func auditMeta(reason string, extra map[string]any) ([]byte, error) {
 	m := map[string]any{}
 	for k, v := range extra {
@@ -100,8 +100,6 @@ func insertAudit(ctx context.Context, tx *sqlx.Tx, actorID int64, action, resour
 	}
 	return nil
 }
-
-// --- users ---
 
 type adminUserRow struct {
 	ID          int64      `db:"id"`
@@ -270,8 +268,6 @@ func (r *adminMySQL) CreateAdmin(ctx context.Context, u *service.User) error {
 	})
 }
 
-// --- links ---
-
 const adminLinkColumns = `
 	l.id, l.short_code, l.original_url, l.clicks, l.disabled_at, l.expires_at, l.created_at,
 	l.user_id, COALESCE(u.email, '') AS owner_email, u.disabled_at AS owner_disabled_at`
@@ -392,8 +388,6 @@ func (r *adminMySQL) DeleteLink(ctx context.Context, actorID int64, code string,
 	})
 }
 
-// --- audit ---
-
 func (r *adminMySQL) ListAudit(ctx context.Context, f service.AuditFilter) ([]*service.AuditEntry, error) {
 	var w filter
 	if f.BeforeID > 0 {
@@ -442,13 +436,9 @@ func (r *adminMySQL) ListAudit(ctx context.Context, f service.AuditFilter) ([]*s
 	return entries, nil
 }
 
-// --- stats ---
-
 func (r *adminMySQL) Stats(ctx context.Context, since time.Time) (*service.Stats, error) {
 	st := &service.Stats{}
 
-	// disabled_links uses the same definition as ListLinks status=disabled: the
-	// link or its owner is disabled (both answer 410).
 	const totals = `
 		SELECT (SELECT COUNT(*) FROM users) AS users,
 		       (SELECT COUNT(*) FROM links) AS links,
@@ -468,18 +458,13 @@ func (r *adminMySQL) Stats(ctx context.Context, since time.Time) (*service.Stats
 	}
 	st.Totals = service.StatsTotals{Users: t.Users, Links: t.Links, Clicks: t.Clicks, DisabledUsers: t.DisabledUsers, DisabledLinks: t.DisabledLinks}
 
-	// The session runs in UTC (see config.OpenMySQL), so DATE() is the UTC day.
-	days := map[int64]*service.DayStats{} // keyed by Unix seconds of the UTC midnight
+	days := map[int64]*service.DayStats{}
 	day := func(d time.Time) *service.DayStats {
 		if days[d.Unix()] == nil {
 			days[d.Unix()] = &service.DayStats{Date: d.UTC()}
 		}
 		return days[d.Unix()]
 	}
-	// users and links have time-ordered snowflake IDs, so "id >= sinceID"
-	// turns the date filter into a primary-key range instead of a full scan;
-	// created_at still decides the exact day. analytics_daily is read through
-	// idx_stat_date (migration 008).
 	sinceID := idgen.MinIDAt(since)
 	for _, part := range []struct {
 		q    string
@@ -509,7 +494,6 @@ func (r *adminMySQL) Stats(ctx context.Context, since time.Time) (*service.Stats
 	}
 	slices.SortFunc(st.Daily, func(a, b service.DayStats) int { return a.Date.Compare(b.Date) })
 
-	// JOIN drops links deleted since: their clicks stay in the daily totals.
 	const top = `
 		SELECT l.short_code AS code, SUM(a.clicks) AS clicks
 		FROM analytics_daily a

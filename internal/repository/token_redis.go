@@ -18,23 +18,14 @@ type tokenRedis struct {
 	rdb *redis.Client
 }
 
-// NewTokenRedis returns a TokenCache backed by Redis.
 func NewTokenRedis(rdb *redis.Client) service.TokenCache {
 	return &tokenRedis{rdb: rdb}
 }
 
-// userTokensKey holds the set of refresh token IDs issued to a user, so all of
-// them can be revoked at once. Entries for tokens that expired on their own may
-// linger until the set itself expires; they point at keys that no longer exist.
 func userTokensKey(userID int64) string { return "urt:" + strconv.FormatInt(userID, 10) }
 
-// userRevokedKey holds the time (Unix ms) of the user's last "revoke all".
 func userRevokedKey(userID int64) string { return "urv:" + strconv.FormatInt(userID, 10) }
 
-// storeRefreshScript stores a refresh token unless the user's sessions were
-// revoked at or after the moment the request was authorised. Checking and
-// storing in one script closes the race where a refresh consumes its old token,
-// a password reset revokes everything, and the refresh then stores a new token.
 var storeRefreshScript = redis.NewScript(`
 local revoked = redis.call('GET', KEYS[3])
 if revoked and tonumber(revoked) >= tonumber(ARGV[3]) then
@@ -72,8 +63,7 @@ func (c *tokenRedis) ConsumeRefreshToken(ctx context.Context, tokenID string) (i
 	if err != nil {
 		return 0, fmt.Errorf("token cache: parse userID: %w", err)
 	}
-	// The token is already consumed; a stale index entry is harmless.
-	c.rdb.SRem(ctx, userTokensKey(id), tokenID) //nolint:errcheck
+	c.rdb.SRem(ctx, userTokensKey(id), tokenID)
 	return id, nil
 }
 
@@ -96,22 +86,17 @@ func (c *tokenRedis) IncrLockout(ctx context.Context, email string, ttl time.Dur
 	if err != nil {
 		return 0, fmt.Errorf("token cache: incr lockout: %w", err)
 	}
-	// Set TTL only on first increment so the window starts fresh.
 	if count == 1 {
-		c.rdb.Expire(ctx, key, ttl) //nolint:errcheck
+		c.rdb.Expire(ctx, key, ttl)
 	}
 	return count, nil
 }
 
 func (c *tokenRedis) DeleteLockout(ctx context.Context, email string) error {
-	c.rdb.Del(ctx, lockoutPrefix+email) //nolint:errcheck
+	c.rdb.Del(ctx, lockoutPrefix+email)
 	return nil
 }
 
-// revokeAllScript records the revoke time and deletes every indexed token in
-// one atomic step, so no store can slip in between reading and deleting the set.
-// Token keys are built from ARGV[3], which is fine on a single Redis instance
-// but not on Redis Cluster.
 var revokeAllScript = redis.NewScript(`
 redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
 local ids = redis.call('SMEMBERS', KEYS[1])
@@ -182,8 +167,6 @@ func (c *tokenRedis) DeletePasswordReset(ctx context.Context, userID int64) erro
 	return nil
 }
 
-// acquireResetSlotScript allows a reset mail unless one went out within the
-// cooldown or the daily cap for the address is reached.
 var acquireResetSlotScript = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 1 then
   return 0

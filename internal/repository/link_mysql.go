@@ -19,7 +19,6 @@ type linkMySQL struct {
 	db *sqlx.DB
 }
 
-// NewLinkMySQL returns a LinkRepository backed by MySQL.
 func NewLinkMySQL(db *sqlx.DB) service.LinkRepository {
 	return &linkMySQL{db: db}
 }
@@ -46,8 +45,6 @@ func (r *linkMySQL) Create(ctx context.Context, link *service.Link) error {
 }
 
 func (r *linkMySQL) GetByCode(ctx context.Context, code string) (*service.Link, error) {
-	// The owner's disabled flag is read here so a redirect stops for every link
-	// of a disabled user without a second query.
 	const q = `
 		SELECT l.id, l.user_id, l.short_code, l.original_url, l.clicks, l.expires_at,
 		       l.disabled_at, u.disabled_at IS NOT NULL AS owner_disabled, l.created_at, l.updated_at
@@ -147,7 +144,6 @@ func (r *linkMySQL) ListByUser(ctx context.Context, userID int64, afterID int64,
 }
 
 func (r *linkMySQL) QuotaUsage(ctx context.Context, userID, sinceID int64) (service.Quota, error) {
-	// idx_user_id holds (user_id, id), so the count is an index range scan.
 	const q = `
 		SELECT u.quota_daily,
 		       u.disabled_at IS NOT NULL AS disabled,
@@ -177,23 +173,17 @@ func (r *linkMySQL) BatchUpdateClicks(ctx context.Context, counts map[string]int
 		return fmt.Errorf("repository: batch update clicks begin tx: %w", err)
 	}
 	const updateTotal = `UPDATE links SET clicks = clicks + ? WHERE short_code = ?`
-	// One row per link per UTC day. A code with no link row (deleted since the
-	// click) selects nothing, so it is skipped without an error.
 	const upsertDaily = `
 		INSERT INTO analytics_daily (link_id, stat_date, clicks)
 		SELECT id, UTC_DATE(), ? FROM links WHERE short_code = ?
 		ON DUPLICATE KEY UPDATE analytics_daily.clicks = analytics_daily.clicks + ?`
-	// Sorted, so concurrent workers lock rows in the same order and cannot
-	// deadlock each other.
 	for _, code := range slices.Sorted(maps.Keys(counts)) {
 		delta := counts[code]
 		if _, err := tx.ExecContext(ctx, updateTotal, delta, code); err != nil {
-			tx.Rollback() //nolint:errcheck
-			return fmt.Errorf("repository: batch update clicks %q: %w", code, err)
+			return rollback(tx, fmt.Errorf("repository: batch update clicks %q: %w", code, err))
 		}
 		if _, err := tx.ExecContext(ctx, upsertDaily, delta, code, delta); err != nil {
-			tx.Rollback() //nolint:errcheck
-			return fmt.Errorf("repository: batch update daily clicks %q: %w", code, err)
+			return rollback(tx, fmt.Errorf("repository: batch update daily clicks %q: %w", code, err))
 		}
 	}
 	if err := tx.Commit(); err != nil {

@@ -7,16 +7,12 @@ import (
 	"time"
 )
 
-// ErrSelfDisable is returned when an admin tries to disable their own account.
 var ErrSelfDisable = errors.New("service: cannot disable yourself")
 
-// ErrInvalidQuota is returned when quota_daily is outside 0..MaxQuotaDaily.
 var ErrInvalidQuota = errors.New("service: quota_daily must be 0-100000")
 
-// ErrReasonTooLong is returned when an admin's reason exceeds MaxReasonBytes.
 var ErrReasonTooLong = errors.New("service: reason must be at most 500 bytes")
 
-// ErrInvalidDays is returned when the stats range is outside 1..MaxStatsDays.
 var ErrInvalidDays = errors.New("service: days must be 1-90")
 
 const (
@@ -28,11 +24,9 @@ const (
 const (
 	MaxQuotaDaily  = 100000
 	MaxReasonBytes = 500
-	// AdminPageSize is the number of rows per page in every admin list.
-	AdminPageSize = 20
+	AdminPageSize  = 20
 )
 
-// AdminUser is a user as an admin sees it.
 type AdminUser struct {
 	ID          int64
 	Email       string
@@ -41,11 +35,10 @@ type AdminUser struct {
 	DisabledAt  *time.Time
 	CreatedAt   time.Time
 	LinkCount   int64
-	LinksToday  int   // only filled by GetUser
-	TotalClicks int64 // only filled by GetUser
+	LinksToday  int
+	TotalClicks int64
 }
 
-// AdminLink is a link with its owner, as an admin sees it.
 type AdminLink struct {
 	ID              int64
 	ShortCode       string
@@ -59,11 +52,10 @@ type AdminLink struct {
 	OwnerDisabledAt *time.Time
 }
 
-// AuditEntry is one row of audit_log with the actor's email.
 type AuditEntry struct {
 	ID           int64
-	ActorID      int64  // 0 = system (CLI)
-	ActorEmail   string // "" for system
+	ActorID      int64
+	ActorEmail   string
 	Action       string
 	ResourceType string
 	ResourceID   int64
@@ -71,57 +63,45 @@ type AuditEntry struct {
 	CreatedAt    time.Time
 }
 
-// UserFilter selects users for ListUsers.
 type UserFilter struct {
-	Query    string // email contains
-	Status   string // "", "active", "disabled"
-	BeforeID int64  // 0 = first page
-}
-
-// LinkFilter selects links for ListLinks.
-type LinkFilter struct {
-	Query    string // code equals or URL contains
-	Status   string // "", "active", "disabled", "expired"
-	UserID   int64  // 0 = any
+	Query    string
+	Status   string
 	BeforeID int64
 }
 
-// AuditFilter selects audit entries for ListAudit.
+type LinkFilter struct {
+	Query    string
+	Status   string
+	UserID   int64
+	BeforeID int64
+}
+
 type AuditFilter struct {
-	ActorID      int64  // 0 = any
-	ResourceType string // "", "user", "link"
+	ActorID      int64
+	ResourceType string
 	BeforeID     int64
 }
 
-// StatsTotals are counts over the whole database.
 type StatsTotals struct {
 	Users, Links, Clicks, DisabledUsers, DisabledLinks int64
 }
 
-// DayStats is activity on one UTC day.
 type DayStats struct {
-	Date                       time.Time // UTC midnight
+	Date                       time.Time
 	NewUsers, NewLinks, Clicks int64
 }
 
-// TopLink is a link and its clicks within the stats range.
 type TopLink struct {
 	Code   string
 	Clicks int64
 }
 
-// Stats is what the admin dashboard shows.
 type Stats struct {
 	Totals   StatsTotals
-	Daily    []DayStats // repository: only days with activity; AdminService: every day, oldest first
+	Daily    []DayStats
 	TopLinks []TopLink
 }
 
-// AdminRepository is the persistence interface for admin operations. Every
-// write runs in one transaction with its audit_log row; changed=false means the
-// row was already in that state and nothing (no audit row) was written.
-// ListUsers, ListLinks and ListAudit return up to AdminPageSize+1 rows: the
-// extra row only tells the handler that an older page exists.
 type AdminRepository interface {
 	ListUsers(ctx context.Context, f UserFilter) ([]*AdminUser, error)
 	GetUser(ctx context.Context, id, todaySinceID int64) (*AdminUser, error)
@@ -134,10 +114,6 @@ type AdminRepository interface {
 	DeleteLink(ctx context.Context, actorID int64, code string, reason string) error
 	ListAudit(ctx context.Context, f AuditFilter) ([]*AuditEntry, error)
 	SetRole(ctx context.Context, actorID int64, email, role string) (changed bool, err error)
-	// Stats returns totals, per-day rows on or after since (UTC midnight) and
-	// the top links by clicks in that range.
 	Stats(ctx context.Context, since time.Time) (*Stats, error)
-	// CreateAdmin inserts u (already carrying RoleAdmin) and its admin.grant
-	// audit row in one transaction. ErrEmailTaken if the email exists.
 	CreateAdmin(ctx context.Context, u *User) error
 }

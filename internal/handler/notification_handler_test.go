@@ -34,7 +34,6 @@ func newNotifMux(svc handler.NotificationServicer) *http.ServeMux {
 	return mux
 }
 
-// notifDo sends a request as user 42, or unauthenticated when anon is true.
 func notifDo(mux http.Handler, method, target string, anon bool) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, target, nil)
 	if !anon {
@@ -74,7 +73,9 @@ func TestNotifications_List(t *testing.T) {
 		Next   string           `json:"next_cursor"`
 		Unread int64            `json:"unread_count"`
 	}
-	json.Unmarshal(w.Body.Bytes(), &resp) //nolint:errcheck
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
 	if resp.Next != "" || resp.Unread != 3 || len(resp.Items) != 3 {
 		t.Errorf("bad envelope: %s", w.Body.String())
 	}
@@ -92,24 +93,26 @@ func TestNotifications_List(t *testing.T) {
 		t.Errorf("code must be present and null: %#v", pw)
 	}
 
-	// more rows left: next_cursor is the last id
 	full := notifRows(service.NotificationPageSize)
 	mux = newNotifMux(&mockNotifSvc{listFn: func(context.Context, int64, int64) (*service.NotificationPage, error) {
 		return &service.NotificationPage{Items: full, HasMore: true}, nil
 	}})
 	w = notifDo(mux, "GET", "/api/notifications", false)
-	json.Unmarshal(w.Body.Bytes(), &resp) //nolint:errcheck
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
 	if resp.Next != idString(full[len(full)-1].ID) {
 		t.Errorf("next_cursor = %q", resp.Next)
 	}
 
-	// a full last page: no next_cursor
 	mux = newNotifMux(&mockNotifSvc{listFn: func(context.Context, int64, int64) (*service.NotificationPage, error) {
 		return &service.NotificationPage{Items: full}, nil
 	}})
 	w = notifDo(mux, "GET", "/api/notifications", false)
 	resp.Next = "unset"
-	json.Unmarshal(w.Body.Bytes(), &resp) //nolint:errcheck
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
 	if resp.Next != "" {
 		t.Errorf("last page next_cursor = %q, want empty", resp.Next)
 	}

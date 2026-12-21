@@ -16,12 +16,8 @@ import (
 	"github.com/april/shorten-link/internal/metrics"
 )
 
-// reconnectDelay is the pause between reconnect attempts.
 var reconnectDelay = 2 * time.Second
 
-// Publisher publishes events to RabbitMQ. It satisfies service.Publisher.
-// A background loop re-dials whenever the connection drops, so Publish fails
-// fast while the broker is away and recovers without a process restart.
 type Publisher struct {
 	mu   sync.Mutex
 	dial func() (*amqp.Connection, error)
@@ -29,18 +25,14 @@ type Publisher struct {
 	ch   *amqp.Channel
 	log  *zap.Logger
 
-	reconnectDelay time.Duration // copied from the package default at construction
+	reconnectDelay time.Duration
 
-	// connected mirrors "conn is live" without p.mu, so a metrics scrape never
-	// waits behind a Publish that holds the lock during network I/O.
 	connected atomic.Bool
 
 	done      chan struct{}
 	closeOnce sync.Once
 }
 
-// NewPublisher connects using dial. It does not fail if the broker is
-// unreachable; it keeps retrying in the background instead.
 func NewPublisher(dial func() (*amqp.Connection, error), log *zap.Logger) *Publisher {
 	p := &Publisher{dial: dial, log: log, reconnectDelay: reconnectDelay, done: make(chan struct{})}
 	if err := p.connect(); err != nil {
@@ -50,8 +42,6 @@ func NewPublisher(dial func() (*amqp.Connection, error), log *zap.Logger) *Publi
 	return p
 }
 
-// connect dials, declares the topology and opens a channel. The dial happens
-// without p.mu held so Publish never waits on network I/O.
 func (p *Publisher) connect() error {
 	conn, err := p.dial()
 	if err != nil {
@@ -84,7 +74,7 @@ func (p *Publisher) reconnectLoop() {
 		} else {
 			closed := conn.NotifyClose(make(chan *amqp.Error, 1))
 			select {
-			case err := <-closed: // nil on a clean close
+			case err := <-closed:
 				p.connected.Store(false)
 				p.log.Warn("rabbitmq connection lost", zap.Error(err))
 			case <-p.done:
@@ -105,15 +95,12 @@ func (p *Publisher) reconnectLoop() {
 	}
 }
 
-// IsClosed reports whether the publisher currently has no live connection.
 func (p *Publisher) IsClosed() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.conn == nil || p.conn.IsClosed()
 }
 
-// Connected reports whether the publisher had a live connection at the last
-// connect or drop. It never blocks, so metrics use it instead of IsClosed.
 func (p *Publisher) Connected() bool { return p.connected.Load() }
 
 func (p *Publisher) openChannel() error {
@@ -125,10 +112,8 @@ func (p *Publisher) openChannel() error {
 	return nil
 }
 
-// HeaderRequestID is the AMQP header that carries the request ID to the worker.
 const HeaderRequestID = "x-request-id"
 
-// newPublishing builds the message, adding the request ID header when ctx has one.
 func newPublishing(ctx context.Context, body []byte) amqp.Publishing {
 	msg := amqp.Publishing{
 		DeliveryMode: amqp.Persistent,
@@ -142,13 +127,11 @@ func newPublishing(ctx context.Context, body []byte) amqp.Publishing {
 	return msg
 }
 
-// requestIDOf returns the request ID header of d, or "" if absent or not a string.
 func requestIDOf(d amqp.Delivery) string {
 	id, _ := d.Headers[HeaderRequestID].(string)
 	return id
 }
 
-// ridField is a zap field for the request ID, or zap.Skip() when empty.
 func ridField(id string) zap.Field {
 	if id == "" {
 		return zap.Skip()
@@ -156,8 +139,6 @@ func ridField(id string) zap.Field {
 	return zap.String("request_id", id)
 }
 
-// Publish serialises payload as JSON and publishes it to the shortlink exchange.
-// If the channel has been closed it attempts to reopen once before returning an error.
 func (p *Publisher) Publish(ctx context.Context, routingKey string, payload any) error {
 	err := p.publish(ctx, routingKey, payload)
 	result := "ok"
@@ -194,7 +175,6 @@ func (p *Publisher) publish(ctx context.Context, routingKey string, payload any)
 	return nil
 }
 
-// Close stops reconnecting and closes the connection.
 func (p *Publisher) Close() error {
 	p.closeOnce.Do(func() { close(p.done) })
 	p.connected.Store(false)

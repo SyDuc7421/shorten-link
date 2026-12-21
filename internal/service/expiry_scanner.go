@@ -13,9 +13,6 @@ import (
 
 const expiryScanLimit = 500
 
-// ExpiryScanner finds links that expire within ExpiryWarningWindow and
-// publishes a link.expiring event for each one. The worker's notification
-// consumer turns the events into notification rows.
 type ExpiryScanner struct {
 	repo NotificationRepository
 	pub  Publisher
@@ -26,9 +23,6 @@ func NewExpiryScanner(repo NotificationRepository, pub Publisher, log *zap.Logge
 	return &ExpiryScanner{repo: repo, pub: pub, log: log}
 }
 
-// ScanOnce publishes link.expiring for each link ExpiringLinks returns (limit 500)
-// and reports how many publishes succeeded. A failed publish is logged and
-// skipped; the next scan retries it, since no notification row exists yet.
 func (s *ExpiryScanner) ScanOnce(ctx context.Context, now time.Time) (published int, err error) {
 	links, err := s.repo.ExpiringLinks(ctx, now, ExpiryWarningWindow, expiryScanLimit)
 	if err != nil {
@@ -56,9 +50,6 @@ func (s *ExpiryScanner) ScanOnce(ctx context.Context, now time.Time) (published 
 	return published, nil
 }
 
-// Run calls ScanOnce right away and then on every tick, until ctx is done; then it returns nil.
-// An interval of zero or less is an error, returned at once.
-// A ScanOnce error is logged, not returned, so a DB blip does not stop the worker.
 func (s *ExpiryScanner) Run(ctx context.Context, interval time.Duration) error {
 	if interval <= 0 {
 		return fmt.Errorf("expiry scanner: interval must be > 0, got %s", interval)

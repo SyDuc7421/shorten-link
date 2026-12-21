@@ -14,14 +14,12 @@ import (
 	"github.com/april/shorten-link/pkg/idgen"
 )
 
-// --- mock repository ---
-
 type mockRepo struct {
 	createErr   error
 	getByCodeFn func(code string) (*service.Link, error)
 	deleteErr   error
 	listFn      func() ([]*service.Link, error)
-	createFn    func(link *service.Link) error // overrides createErr when set
+	createFn    func(link *service.Link) error
 	quotaFn     func(userID, sinceID int64) (service.Quota, error)
 }
 
@@ -46,8 +44,6 @@ func (m *mockRepo) QuotaUsage(_ context.Context, userID, sinceID int64) (service
 	return m.quotaFn(userID, sinceID)
 }
 
-// --- mock cache ---
-
 type mockCache struct {
 	store  map[string]string
 	ttls   map[string]time.Duration
@@ -66,7 +62,7 @@ func (c *mockCache) Get(_ context.Context, code string) (string, error) {
 	}
 	v, ok := c.store[code]
 	if !ok {
-		return "", service.ErrNotFound // like the Redis cache
+		return "", service.ErrNotFound
 	}
 	return v, nil
 }
@@ -89,8 +85,6 @@ func (c *mockCache) DeleteMany(_ context.Context, codes []string) error {
 	return c.delErr
 }
 
-// --- helpers ---
-
 func newGen(t *testing.T) *idgen.Generator {
 	t.Helper()
 	g, err := idgen.NewGenerator(1)
@@ -107,8 +101,6 @@ func newSvc(repo service.LinkRepository, cache service.LinkCache) *service.LinkS
 func newSvcWithGen(repo service.LinkRepository, cache service.LinkCache, gen *idgen.Generator) *service.LinkService {
 	return service.NewLinkService(repo, cache, gen, service.NoopPublisher{})
 }
-
-// --- Shorten tests ---
 
 func TestShorten_InvalidURL(t *testing.T) {
 	svc := newSvc(&mockRepo{}, newMockCache())
@@ -142,13 +134,10 @@ func TestShorten_OK(t *testing.T) {
 	if link.ShortCode == "" {
 		t.Error("expected non-empty short code")
 	}
-	// cache should be warmed
 	if _, ok := cache.store[link.ShortCode]; !ok {
 		t.Error("cache not warmed after Shorten")
 	}
 }
-
-// --- Resolve tests (100% branch coverage) ---
 
 func TestResolve_CacheHit(t *testing.T) {
 	cache := newMockCache()
@@ -171,7 +160,7 @@ func TestResolve_CacheHit(t *testing.T) {
 }
 
 func TestResolve_CacheMiss_DBHit(t *testing.T) {
-	cache := newMockCache() // empty cache
+	cache := newMockCache()
 	repo := &mockRepo{
 		getByCodeFn: func(code string) (*service.Link, error) {
 			return &service.Link{ShortCode: code, OriginalURL: "https://db.com"}, nil
@@ -186,7 +175,6 @@ func TestResolve_CacheMiss_DBHit(t *testing.T) {
 	if url != "https://db.com" {
 		t.Errorf("got %q, want https://db.com", url)
 	}
-	// cache should be warmed after miss
 	if cache.store["xyz"] != "https://db.com" {
 		t.Error("cache not warmed after DB hit")
 	}
@@ -206,8 +194,6 @@ func TestResolve_CacheMiss_DBMiss(t *testing.T) {
 		t.Error("expected error on DB miss, got nil")
 	}
 }
-
-// --- Delete tests ---
 
 func TestDelete_OK(t *testing.T) {
 	cache := newMockCache()
@@ -230,8 +216,6 @@ func TestDelete_RepoError(t *testing.T) {
 		t.Error("expected error, got nil")
 	}
 }
-
-// --- ListByUser tests ---
 
 func TestListByUser_OK(t *testing.T) {
 	links := []*service.Link{{ID: 1}, {ID: 2}}
@@ -287,7 +271,6 @@ func TestShorten_ExpiryInPast(t *testing.T) {
 	}
 }
 
-// deadlinePublisher reports whether each Publish call received a context with a deadline.
 type deadlinePublisher struct{ hasDeadline chan bool }
 
 func (p deadlinePublisher) Publish(ctx context.Context, _ string, _ any) error {
@@ -315,8 +298,6 @@ func TestResolve_PublishesWithTimeout(t *testing.T) {
 	}
 }
 
-// --- custom alias tests ---
-
 func TestShorten_CustomAlias(t *testing.T) {
 	cache := newMockCache()
 	var saved *service.Link
@@ -342,13 +323,13 @@ func TestShorten_InvalidAlias(t *testing.T) {
 	}}
 	svc := newSvcWithGen(repo, newMockCache(), newGen(t))
 	for _, alias := range []string{
-		"ab",                // too short
-		"abcdefghijklmnopq", // 17 chars
+		"ab",
+		"abcdefghijklmnopq",
 		"has space",
 		"a/b",
 		"a.b",
 		"ünïcode",
-		"docs", "API", "Healthz", "metrics", // reserved, any case
+		"docs", "API", "Healthz", "metrics",
 	} {
 		if _, err := svc.Shorten(context.Background(), 1, "https://example.com", alias, nil); !errors.Is(err, service.ErrInvalidAlias) {
 			t.Errorf("Shorten(alias %q): want ErrInvalidAlias, got %v", alias, err)
@@ -420,7 +401,7 @@ func TestCheckAlias(t *testing.T) {
 		available     bool
 	}{
 		{"free-one", "", true},
-		{"Taken", "", true}, // codes are case-sensitive
+		{"Taken", "", true},
 		{"taken", "taken", false},
 		{"ab", "invalid", false},
 		{"Docs", "reserved", false},
@@ -508,7 +489,6 @@ func TestShorten_DisabledUser(t *testing.T) {
 	}
 }
 
-// countingPublisher counts published events.
 type countingPublisher struct{ n atomic.Int32 }
 
 func (p *countingPublisher) Publish(_ context.Context, _ string, _ any) error {
@@ -560,8 +540,6 @@ func TestResolve_CachedDisabledMarker(t *testing.T) {
 		t.Error("click published for a disabled link")
 	}
 }
-
-// --- metrics tests ---
 
 func cacheCount(result string) float64 {
 	return testutil.ToFloat64(metrics.CacheRequests.WithLabelValues(result))

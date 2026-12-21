@@ -7,17 +7,16 @@ import (
 )
 
 const (
-	// epoch is a custom starting point (2024-01-01 00:00:00 UTC in ms).
 	epoch = int64(1704067200000)
 
 	nodeBits     = 10
 	sequenceBits = 12
 
-	maxNodeID   = -1 ^ (-1 << nodeBits)     // 1023
-	maxSequence = -1 ^ (-1 << sequenceBits) // 4095
+	maxNodeID   = -1 ^ (-1 << nodeBits)
+	maxSequence = -1 ^ (-1 << sequenceBits)
 
-	timeShift = nodeBits + sequenceBits // 22
-	nodeShift = sequenceBits            // 12
+	timeShift = nodeBits + sequenceBits
+	nodeShift = sequenceBits
 )
 
 // Generator produces unique int64 Snowflake IDs.
@@ -54,7 +53,6 @@ func (g *Generator) NextID() int64 {
 	if now == g.lastMS {
 		g.sequence = (g.sequence + 1) & maxSequence
 		if g.sequence == 0 {
-			// sequence exhausted — spin until next millisecond
 			for now <= g.lastMS {
 				now = time.Now().UnixMilli() - epoch
 			}

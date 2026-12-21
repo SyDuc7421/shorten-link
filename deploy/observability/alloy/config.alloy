@@ -1,5 +1,3 @@
-// Collects stdout/stderr of every container on this Docker host and pushes it to Loki.
-// Loki labels: service, container, level, env. request_id goes to structured metadata.
 
 discovery.docker "containers" {
 	host = "unix:///var/run/docker.sock"
@@ -31,7 +29,6 @@ loki.source.docker "containers" {
 loki.process "containers" {
 	forward_to = [loki.write.loki.receiver]
 
-	// Non-JSON lines (MySQL, RabbitMQ) pass through without level/request_id.
 	stage.json {
 		expressions = {
 			level      = "",

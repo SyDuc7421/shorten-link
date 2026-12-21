@@ -1,8 +1,3 @@
-// Load script for the observability stack. Run with `make load` (see README).
-//   RATE      target requests/s for the steady scenario (default 50)
-//   DURATION  how long to hold RATE (default 5m)
-//   SCENARIO  steady (default) or burst (one IP at 5 req/s for 2m, to trigger 429s)
-//   BASE_URL  set by docker-compose.observability.yml
 import http from "k6/http";
 import { check } from "k6";
 
@@ -43,8 +38,6 @@ export const options = {
   },
 };
 
-// 200-404, 410 (expired/disabled link) and 429 (rate limit or daily quota) are
-// expected: unknown codes and the limits are part of the traffic mix.
 http.setResponseCallback(http.expectedStatuses({ min: 200, max: 404 }, 410, 429));
 
 function randomIP() {
@@ -52,7 +45,6 @@ function randomIP() {
   return `10.${b()}.${b()}.${1 + Math.floor(Math.random() * 254)}`;
 }
 
-// Burst uses one fixed address so the per-IP limits are hit.
 const BURST_IP = "10.250.250.250";
 const clientIP = () => (SCENARIO === "burst" ? BURST_IP : randomIP());
 
@@ -67,7 +59,6 @@ export function setup() {
     email: `k6-${Date.now()}@example.test`,
     password: "k6-load-test-password",
   });
-  // Setup always uses distinct IPs so it stays under the per-IP create limit.
   const h = () => ({ "Content-Type": "application/json", "X-Real-IP": randomIP() });
   const reg = http.post(`${BASE_URL}/api/auth/register`, creds, { headers: h() });
   const login = http.post(`${BASE_URL}/api/auth/login`, creds, { headers: h() });
@@ -92,7 +83,6 @@ export function setup() {
 export default function (data) {
   const r = Math.random();
   if (r < 0.9) {
-    // 5% of redirects use an unknown code and return 404.
     const code =
       Math.random() < 0.05
         ? `nf${Math.random().toString(36).slice(2, 10)}`

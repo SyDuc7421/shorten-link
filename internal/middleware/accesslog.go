@@ -10,10 +10,6 @@ import (
 	"github.com/april/shorten-link/internal/logger"
 )
 
-// AccessLog writes one "request" log line per request after it finishes, with
-// method, path (no query string, which may carry user input), status, bytes,
-// duration, client IP and user ID when authenticated. Must run inside
-// RequestID so the line carries request_id.
 func AccessLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -35,7 +31,6 @@ func AccessLog(next http.Handler) http.Handler {
 	})
 }
 
-// statusRecorder remembers the status code and body size a handler wrote.
 type statusRecorder struct {
 	http.ResponseWriter
 	status int

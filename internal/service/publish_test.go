@@ -27,17 +27,3 @@ func TestPublishAsync_CarriesRequestID(t *testing.T) {
 		t.Fatal("not published")
 	}
 }
-
-func TestLinkServicePublishAsync_CarriesRequestID(t *testing.T) {
-	pub := ctxCapturePub{ctx: make(chan context.Context, 1)}
-	s := &LinkService{pub: pub}
-	s.publishAsync(ctxkey.SetRequestID(context.Background(), "rid-1"), "k", nil)
-	select {
-	case c := <-pub.ctx:
-		if id, ok := ctxkey.RequestID(c); !ok || id != "rid-1" {
-			t.Errorf("want rid-1, got %q ok=%v", id, ok)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("not published")
-	}
-}

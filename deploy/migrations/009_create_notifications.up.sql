@@ -1,8 +1,3 @@
--- In-app notifications for link owners. A row stores structured fields (type,
--- link, expiry), not display text. dedupe_key is unique so a redelivered
--- event inserts nothing the second time.
--- The index on links(expires_at) lets the expiry scanner find links that are
--- about to expire without reading the whole table.
 CREATE TABLE IF NOT EXISTS notifications (
     id         BIGINT      NOT NULL AUTO_INCREMENT,
     user_id    BIGINT      NOT NULL,

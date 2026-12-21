@@ -1,6 +1,3 @@
-# One image definition, two targets:
-#   docker build --target server -t shortlink-server .
-#   docker build --target worker -t shortlink-worker .
 
 FROM golang:1.26.12-alpine AS build
 WORKDIR /src

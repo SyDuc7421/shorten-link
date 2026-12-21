@@ -17,7 +17,6 @@ type linkRedis struct {
 	rdb *redis.Client
 }
 
-// NewLinkRedis returns a LinkCache backed by Redis.
 func NewLinkRedis(rdb *redis.Client) service.LinkCache {
 	return &linkRedis{rdb: rdb}
 }
@@ -40,7 +39,6 @@ func (c *linkRedis) Set(ctx context.Context, code string, url string, ttl time.D
 	return nil
 }
 
-// deleteBatch bounds how many keys one DEL carries.
 const deleteBatch = 500
 
 func (c *linkRedis) DeleteMany(ctx context.Context, codes []string) error {

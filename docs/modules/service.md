@@ -115,8 +115,12 @@ or a user must delete the affected cache keys (see `AdminService`), otherwise
 a cached URL keeps redirecting for up to 24 h.
 
 Events are published **asynchronously** (`publishAsync`): a goroutine sends
-them with a 2 s timeout, and errors are ignored. A slow or absent RabbitMQ
-never slows a redirect down, at the cost of losing clicks during an outage.
+them with a 2 s timeout; a failure is logged at warn and otherwise ignored. A
+slow or absent RabbitMQ never slows a redirect down, at the cost of losing
+clicks during an outage.
+
+Cache writes (`Set` when warming, `Delete` after `Delete`) are best effort too:
+a Redis error is logged at warn and the request still succeeds.
 
 ### Checking an alias: `CheckAlias`
 
@@ -155,7 +159,8 @@ plan with a daily quota of 100, and a token pair is issued.
 3. On a mismatch, increment the failure counter (it expires 15 minutes after
    the first failure) and return `ErrInvalidCredentials`, or `ErrAccountLocked`
    if this was the fifth failure.
-4. On success, clear the counter. If an admin has disabled the account
+4. On success, clear the counter (a failure to clear it is logged at warn and
+   does not stop the login). If an admin has disabled the account
    (`users.disabled_at` set), return `ErrAccountDisabled`; otherwise issue a
    token pair. The disabled check comes after the password check on purpose:
    only someone who knows the password learns that the account is disabled.
@@ -205,12 +210,12 @@ attack.
 
 ### Request ID on published events
 
-Both `publishAsync` helpers (the function in `publish.go` and the
-`LinkService` method) read the request ID from the request context **before**
-starting the goroutine, then put it on the fresh publish context. The
+`publishAsync` (`publish.go`), used by every service, reads the request ID
+and the request's logger from the request context **before** starting the
+goroutine, then put it on the fresh publish context. The
 publisher turns it into the `x-request-id` message header, so a click or
 notification can be traced back to the request that caused it. `Shorten` and
-`Resolve` pass their request context to the method for this reason.
+`Resolve` pass their request context to it for this reason.
 
 ### Password reset
 
@@ -234,7 +239,8 @@ In the background:
 3. Generate 32 random bytes (base64url, no padding) and store only their
    SHA-256, for 30 minutes. Storing a new token invalidates the user's previous
    one, so only the latest link works. If storing fails, the slot is given
-   back, so the user's retry is not silently swallowed by the cooldown.
+   back, so the user's retry is not silently swallowed by the cooldown. If
+   giving the slot back also fails, both errors are returned.
 4. Build the link (`resetURL` + `?token=`) and mail it.
 
 **`ResetPassword(ctx, token, password)`**:
@@ -261,7 +267,8 @@ In the background:
    anything later fails, the existing sessions are already gone. The second
    catches a login with the old password or a refresh that was in flight
    during the change.
-7. Clear the lockout counter and the reset pointer.
+7. Clear the lockout counter and the reset pointer. Failures here are logged at
+   warn; the password change still succeeds.
 
 If the first revoke fails, the password is left unchanged and the call fails.
 In every failure case the token is already consumed and the user requests a new

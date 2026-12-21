@@ -25,7 +25,11 @@ func setupTestRedis(t *testing.T) *redis.Client {
 	if err != nil {
 		t.Fatalf("start redis container: %v", err)
 	}
-	t.Cleanup(func() { c.Terminate(ctx) }) //nolint:errcheck
+	t.Cleanup(func() {
+		if err := c.Terminate(ctx); err != nil {
+			t.Errorf("terminate container: %v", err)
+		}
+	})
 
 	addr, err := c.ConnectionString(ctx)
 	if err != nil {
@@ -125,7 +129,7 @@ func TestRateLimit_UsesXRealIPFromTrustedProxy(t *testing.T) {
 	limiter := middleware.RateLimit(rdb, "test-realip", 1, time.Minute)(okHandler())
 
 	for _, ip := range []string{"198.51.100.1", "198.51.100.2"} {
-		req := requestFrom("172.18.0.2") // nginx on the private network
+		req := requestFrom("172.18.0.2")
 		req.Header.Set("X-Real-IP", ip)
 		w := httptest.NewRecorder()
 		limiter.ServeHTTP(w, req)

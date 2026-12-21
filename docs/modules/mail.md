@@ -42,7 +42,8 @@ then copy the link from the server log.
 5. `MAIL FROM`, `RCPT TO`, `DATA`, `QUIT`.
 
 `net/smtp` does not accept a context, so the context's deadline is set on the
-connection and bounds the whole exchange. The service runs the whole reset
+connection and bounds the whole exchange. If setting the deadline fails, the
+connection is closed and `send` returns the error. The service runs the whole reset
 request, lookup and mail included, in a background goroutine with a 10-second
 timeout.
 

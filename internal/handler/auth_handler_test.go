@@ -15,7 +15,6 @@ import (
 	"github.com/april/shorten-link/internal/service"
 )
 
-// mockAuthSvc implements handler.AuthServicer.
 type mockAuthSvc struct {
 	registerFn func(ctx context.Context, email, password string) (*service.TokenPair, error)
 	loginFn    func(ctx context.Context, email, password string) (*service.TokenPair, error)
@@ -51,8 +50,6 @@ func newAuthMux(svc handler.AuthServicer) *http.ServeMux {
 	return mux
 }
 
-// --- Register tests ---
-
 func TestAuthHandler_Register_OK(t *testing.T) {
 	mux := newAuthMux(&mockAuthSvc{
 		registerFn: func(_ context.Context, _, _ string) (*service.TokenPair, error) {
@@ -69,7 +66,9 @@ func TestAuthHandler_Register_OK(t *testing.T) {
 		t.Errorf("want 201, got %d: %s", w.Code, w.Body)
 	}
 	var resp map[string]string
-	json.NewDecoder(w.Body).Decode(&resp) //nolint:errcheck
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatal(err)
+	}
 	if resp["access_token"] != "acc" {
 		t.Errorf("want access_token 'acc', got %q", resp["access_token"])
 	}
@@ -112,8 +111,6 @@ func TestAuthHandler_Register_DuplicateEmail(t *testing.T) {
 		t.Errorf("want 409, got %d", w.Code)
 	}
 }
-
-// --- Login tests ---
 
 func TestAuthHandler_Login_OK(t *testing.T) {
 	mux := newAuthMux(&mockAuthSvc{
@@ -161,8 +158,6 @@ func TestAuthHandler_Login_EmptyFields(t *testing.T) {
 		t.Errorf("want 400, got %d", w.Code)
 	}
 }
-
-// --- Refresh tests ---
 
 func TestAuthHandler_Refresh_OK(t *testing.T) {
 	mux := newAuthMux(&mockAuthSvc{
@@ -240,8 +235,6 @@ func TestAuthHandler_Register_BodyTooLarge(t *testing.T) {
 		t.Errorf("want 413, got %d", w.Code)
 	}
 }
-
-// --- password reset ---
 
 func postJSON(mux http.Handler, path, body string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()

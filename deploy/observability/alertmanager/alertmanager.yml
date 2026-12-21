@@ -1,5 +1,3 @@
-# Local Alertmanager: one receiver with no notification target. Alerts are
-# visible in the Alertmanager UI (localhost:9093) and in Grafana.
 route:
   receiver: default
   group_by: [alertname, job]

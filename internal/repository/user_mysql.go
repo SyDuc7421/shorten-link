@@ -19,7 +19,6 @@ type userMySQL struct {
 	db *sqlx.DB
 }
 
-// NewUserMySQL returns a UserRepository backed by MySQL.
 func NewUserMySQL(db *sqlx.DB) service.UserRepository {
 	return &userMySQL{db: db}
 }

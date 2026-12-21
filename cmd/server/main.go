@@ -28,7 +28,6 @@ import (
 )
 
 func main() {
-	// "server admin grant|revoke <email>" manages admin roles and exits.
 	if len(os.Args) > 1 && os.Args[1] == "admin" {
 		os.Exit(adminMain(os.Args[2:]))
 	}
@@ -44,7 +43,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "failed to initialize logger: %v\n", err)
 		os.Exit(1)
 	}
-	defer log.Sync() //nolint:errcheck
+	defer func() { _ = log.Sync() }()
 
 	ctx := context.Background()
 
@@ -62,25 +61,20 @@ func main() {
 	defer rdb.Close()
 	log.Info("Redis connected")
 
-	// Click events are best effort: the server starts and keeps serving
-	// redirects while RabbitMQ is down, and the publisher reconnects on its own.
 	pub := messaging.NewPublisher(cfg.DialRabbitMQ, log)
 	defer pub.Close()
 	metrics.RegisterPublisherConnected(pub.Connected)
 
-	// RSA keys for JWT
 	privateKey, publicKey, err := cfg.LoadRSAKeys()
 	if err != nil {
 		log.Fatal("failed to load RSA keys", zap.Error(err))
 	}
 
-	// ID generator
 	gen, err := idgen.NewGenerator(cfg.NodeID)
 	if err != nil {
 		log.Fatal("failed to create ID generator", zap.Error(err))
 	}
 
-	// repositories
 	linkRepo := repository.NewLinkMySQL(db)
 	linkCache := repository.NewLinkRedis(rdb)
 	userRepo := repository.NewUserMySQL(db)
@@ -88,7 +82,6 @@ func main() {
 	adminRepo := repository.NewAdminMySQL(db)
 	notificationRepo := repository.NewNotificationMySQL(db)
 
-	// services
 	linkSvc := service.NewLinkService(linkRepo, linkCache, gen, pub)
 	resetURL, err := service.ParseResetURL(cfg.PasswordResetURL)
 	if err != nil {
@@ -102,14 +95,12 @@ func main() {
 	adminSvc := service.NewAdminService(adminRepo, userRepo, linkCache, tokenCache, pub)
 	notificationSvc := service.NewNotificationService(notificationRepo)
 
-	// handlers
 	linkHandler := handler.NewLinkHandler(linkSvc, cfg.BaseURL)
 	authHandler := handler.NewAuthHandler(authSvc)
 	healthHandler := handler.NewHealthChecker(db, rdb, pub)
 	adminHandler := handler.NewAdminHandler(adminSvc, cfg.BaseURL)
 	notificationHandler := handler.NewNotificationHandler(notificationSvc)
 
-	// CORS origins from config
 	var allowedOrigins []string
 	if cfg.AllowedOrigins != "" {
 		for _, o := range strings.Split(cfg.AllowedOrigins, ",") {
@@ -129,13 +120,6 @@ func main() {
 
 	root := withRateLimits(mux, rdb)
 
-	// Middleware chain (outermost → innermost):
-	// Metrics → TimeoutHandler → SecureHeaders → CORS → JWTAuth → RequestID → AccessLog → Recover → root
-	// AccessLog and Recover sit inside RequestID so their lines carry request_id,
-	// and AccessLog wraps Recover so a recovered panic is logged with status 500.
-	// Metrics is outermost so a request cut off by TimeoutHandler counts as 503;
-	// RecordRoute sits just inside TimeoutHandler and reports the matched mux
-	// pattern back to it, so 413, CORS and 429 responses still carry their route.
 	chain := metrics.Middleware(http.TimeoutHandler(
 		metrics.RecordRoute(mux, middleware.SecureHeaders(
 			middleware.CORS(allowedOrigins)(
@@ -185,18 +169,14 @@ func main() {
 	log.Info("stopped")
 }
 
-// withRateLimits applies per-IP limits to the abuse-prone routes. Login and
-// register run bcrypt (~0.25s CPU each), so they are limited tightly.
 func withRateLimits(mux http.Handler, rdb *redis.Client) http.Handler {
 	redirectRL := middleware.RateLimit(rdb, "redirect", 60, time.Minute)(mux)
 	createRL := middleware.RateLimit(rdb, "create", 10, time.Minute)(mux)
 	loginRL := middleware.RateLimit(rdb, "login", 10, time.Minute)(mux)
 	registerRL := middleware.RateLimit(rdb, "register", 5, time.Hour)(mux)
 	refreshRL := middleware.RateLimit(rdb, "refresh", 30, time.Minute)(mux)
-	// each accepted request can send a mail
 	forgotRL := middleware.RateLimit(rdb, "forgot-password", 5, time.Hour)(mux)
 	resetRL := middleware.RateLimit(rdb, "reset-password", 10, time.Minute)(mux)
-	// called while the user types an alias; also stops bulk probing of codes
 	aliasCheckRL := middleware.RateLimit(rdb, "alias-check", 60, time.Minute)(mux)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -223,10 +203,6 @@ func withRateLimits(mux http.Handler, rdb *redis.Client) http.Handler {
 	})
 }
 
-// newMailer sends through SMTP when SMTP_HOST is set. Without it, reset links
-// are only logged, which is allowed only while the GUI is on this machine:
-// anywhere else it would put working reset links into production logs and
-// users would never get the mail.
 func newMailer(cfg *config.Config, resetURL *url.URL, log *zap.Logger) (service.Mailer, error) {
 	if cfg.SMTPHost == "" {
 		if !isLocalHost(resetURL.Hostname()) {
@@ -258,7 +234,7 @@ func newServer(port int, h http.Handler) *http.Server {
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      15 * time.Second, // > TimeoutHandler's 10s so its 503 body is written
+		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 }

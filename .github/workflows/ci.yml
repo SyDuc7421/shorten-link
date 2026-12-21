@@ -21,7 +21,6 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./...
-      # integration tests start MySQL/Redis via testcontainers (Docker is preinstalled)
       - run: go test -race ./...
 
   lint:
@@ -62,8 +61,6 @@ jobs:
           RABBITMQ_PASSWORD: x
         run: touch .env && docker compose -f docker-compose.prod.yml config -q
 
-  # Push images to Docker Hub only after every check passes on a push to master.
-  # Needs repo variable DOCKERHUB_USERNAME and secret DOCKERHUB_TOKEN.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     needs: [test, lint, vulncheck, docker]

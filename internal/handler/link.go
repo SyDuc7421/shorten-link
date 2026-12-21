@@ -14,8 +14,6 @@ import (
 	"github.com/april/shorten-link/internal/service"
 )
 
-// LinkServicer is the subset of LinkService used by handlers.
-// Defined here (consumer site) so handlers can be tested with a mock.
 type LinkServicer interface {
 	Shorten(ctx context.Context, userID int64, rawURL, alias string, expiresAt *time.Time) (*service.Link, error)
 	CheckAlias(ctx context.Context, alias string) (available bool, reason string, err error)
@@ -24,30 +22,24 @@ type LinkServicer interface {
 	ListByUser(ctx context.Context, userID int64, afterID int64, limit int) ([]*service.Link, error)
 }
 
-// LinkHandler holds the HTTP handlers for link operations.
 type LinkHandler struct {
 	svc     LinkServicer
-	baseURL string // e.g. "https://short.ly" — no trailing slash
+	baseURL string
 }
 
-// NewLinkHandler constructs a LinkHandler.
 func NewLinkHandler(svc LinkServicer, baseURL string) *LinkHandler {
 	return &LinkHandler{svc: svc, baseURL: strings.TrimRight(baseURL, "/")}
 }
 
-// Register mounts routes onto mux.
 func (h *LinkHandler) Register(mux *http.ServeMux, requireAuth func(http.Handler) http.Handler) {
-	// public
 	mux.HandleFunc("GET /{code}", h.Redirect)
 
-	// protected
 	mux.Handle("POST /api/links", requireAuth(http.HandlerFunc(h.Shorten)))
 	mux.Handle("DELETE /api/links/{code}", requireAuth(http.HandlerFunc(h.Delete)))
 	mux.Handle("GET /api/links", requireAuth(http.HandlerFunc(h.List)))
 	mux.Handle("GET /api/links/availability", requireAuth(http.HandlerFunc(h.CheckAlias)))
 }
 
-// Shorten handles POST /api/links
 func (h *LinkHandler) Shorten(w http.ResponseWriter, r *http.Request) {
 	userID, ok := ctxkey.UserID(r.Context())
 	if !ok {
@@ -105,7 +97,6 @@ func (h *LinkHandler) Shorten(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errors.Is(err, service.ErrQuotaExceeded) {
-		// The quota resets at 00:00 UTC; round up so a client never retries early.
 		now := time.Now().UTC()
 		untilReset := now.Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(now)
 		w.Header().Set("Retry-After", strconv.Itoa(int(untilReset.Seconds())+1))
@@ -124,7 +115,6 @@ func (h *LinkHandler) Shorten(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// CheckAlias handles GET /api/links/availability?alias=...
 func (h *LinkHandler) CheckAlias(w http.ResponseWriter, r *http.Request) {
 	if _, ok := ctxkey.UserID(r.Context()); !ok {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
@@ -150,7 +140,6 @@ func (h *LinkHandler) CheckAlias(w http.ResponseWriter, r *http.Request) {
 	}{alias, available, reason})
 }
 
-// Redirect handles GET /{code}
 func (h *LinkHandler) Redirect(w http.ResponseWriter, r *http.Request) {
 	code := r.PathValue("code")
 
@@ -171,7 +160,6 @@ func (h *LinkHandler) Redirect(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, rawURL, http.StatusFound)
 }
 
-// Delete handles DELETE /api/links/{code}
 func (h *LinkHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	userID, ok := ctxkey.UserID(r.Context())
 	if !ok {
@@ -192,7 +180,6 @@ func (h *LinkHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// List handles GET /api/links
 func (h *LinkHandler) List(w http.ResponseWriter, r *http.Request) {
 	userID, ok := ctxkey.UserID(r.Context())
 	if !ok {
@@ -210,7 +197,6 @@ func (h *LinkHandler) List(w http.ResponseWriter, r *http.Request) {
 		afterID = id
 	}
 
-	// One row more than a page: if it comes back, an older page exists.
 	const pageSize = 20
 	links, err := h.svc.ListByUser(r.Context(), userID, afterID, pageSize+1)
 	if err != nil {

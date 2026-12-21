@@ -13,7 +13,6 @@ import (
 	"github.com/april/shorten-link/internal/service"
 )
 
-// fakeAdminRepo keeps just enough state for AdminService tests.
 type fakeAdminRepo struct {
 	disabledUsers map[int64]bool
 	codes         map[int64][]string
@@ -25,7 +24,7 @@ type fakeAdminRepo struct {
 	stats         *service.Stats
 	statsSince    time.Time
 	createdAdmin  *service.User
-	linkUnchanged bool // SetLinkDisabled reports changed == false
+	linkUnchanged bool
 }
 
 func (f *fakeAdminRepo) CreateAdmin(_ context.Context, u *service.User) error {
@@ -130,7 +129,7 @@ func TestDisableUser_RevokesAndPurges(t *testing.T) {
 
 func TestDisableUser_RetryWhenAlreadyDisabled(t *testing.T) {
 	repo := newFakeAdminRepo()
-	repo.disabledUsers[2] = true // first attempt updated the DB, then failed
+	repo.disabledUsers[2] = true
 	repo.codes[2] = []string{"a"}
 	cache, tokens := newMockCache(), newMockTokenCache()
 	cache.store["a"] = "https://e.com"
@@ -257,7 +256,9 @@ func TestSetAdmin(t *testing.T) {
 	if repo.roleEmail != "a@x.com" || repo.role != service.RoleAdmin {
 		t.Errorf("want normalized email and admin role, got %q %q", repo.roleEmail, repo.role)
 	}
-	svc.SetAdmin(context.Background(), "a@x.com", false) //nolint:errcheck
+	if _, err := svc.SetAdmin(context.Background(), "a@x.com", false); err != nil {
+		t.Fatal(err)
+	}
 	if repo.role != service.RoleUser {
 		t.Errorf("revoke: want role user, got %q", repo.role)
 	}
@@ -347,7 +348,7 @@ func TestCreateAdmin_ExistingUserIsGrantedPasswordUnchanged(t *testing.T) {
 	users.users["u@x.com"] = &service.User{ID: 7, Email: "u@x.com", PasswordHash: "old", Role: service.RoleUser}
 	svc := service.NewAdminService(repo, users, nil, nil, service.NoopPublisher{})
 
-	created, err := svc.CreateAdmin(context.Background(), 42, "u@x.com", "") // no password needed
+	created, err := svc.CreateAdmin(context.Background(), 42, "u@x.com", "")
 	if err != nil || created {
 		t.Fatalf("want granted (not created), got %v, %v", created, err)
 	}
@@ -372,7 +373,6 @@ func TestCreateAdmin_WeakPassword(t *testing.T) {
 	}
 }
 
-// chanPub sends every published event on a channel (Publish runs in a goroutine).
 type chanPub struct {
 	ch  chan pubCall
 	err error

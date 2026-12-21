@@ -20,12 +20,9 @@ import (
 	"github.com/april/shorten-link/pkg/idgen"
 )
 
-// --- mock user repository ---
-
 type mockUserRepo struct {
-	users     map[string]*service.User
-	createErr error
-	// getByEmailGate, when set, blocks GetByEmail until it is closed.
+	users          map[string]*service.User
+	createErr      error
 	getByEmailGate chan struct{}
 }
 
@@ -70,20 +67,18 @@ func (m *mockUserRepo) UpdatePasswordHash(_ context.Context, id int64, hash stri
 	return service.ErrNotFound
 }
 
-// --- mock token cache ---
-
 type mockTokenCache struct {
-	mu sync.Mutex // the reset flow calls it from a background goroutine
+	mu sync.Mutex
 
 	tokens         map[string]int64
-	resets         map[string]int64 // token hash -> user ID
+	resets         map[string]int64
 	cooldowns      map[string]bool
 	revokedFor     []int64
 	revokedAt      map[int64]time.Time
-	storeResetErrs []error // returned by successive StorePasswordReset calls
+	storeResetErrs []error
 	released       []string
-	revokeErrs     []error // returned by successive RevokeAllRefreshTokens calls
-	onConsume      func()  // runs inside ConsumeRefreshToken, to simulate a concurrent request
+	revokeErrs     []error
+	onConsume      func()
 
 	resetPointerDeletedFor []int64
 }
@@ -97,8 +92,6 @@ func newMockTokenCache() *mockTokenCache {
 	}
 }
 
-// RevokeAllRefreshTokens mirrors the Redis version: it records a revoke time
-// that blocks tokens authorised before it, and deletes the user's tokens.
 func (m *mockTokenCache) RevokeAllRefreshTokens(_ context.Context, userID int64, at time.Time, _ time.Duration) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -149,7 +142,6 @@ func (m *mockTokenCache) ConsumePasswordReset(_ context.Context, hash string) (i
 	return id, nil
 }
 
-// DeletePasswordReset drops only the user -> token pointer, like the Redis version.
 func (m *mockTokenCache) DeletePasswordReset(_ context.Context, userID int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -195,7 +187,7 @@ func (m *mockTokenCache) ConsumeRefreshToken(_ context.Context, id string) (int6
 		return 0, service.ErrNotFound
 	}
 	if hook != nil {
-		hook() // outside the lock: it calls back into the cache
+		hook()
 	}
 	return uid, nil
 }
@@ -219,8 +211,6 @@ func (m *mockTokenCache) DeleteLockout(_ context.Context, email string) error {
 	delete(m.tokens, "lockout:"+email)
 	return nil
 }
-
-// --- helpers ---
 
 func newAuthSvc(t *testing.T, userRepo service.UserRepository, tokenCache service.TokenCache) *service.AuthService {
 	t.Helper()
@@ -246,12 +236,8 @@ func mustParseResetURL(t *testing.T, raw string) *url.URL {
 	return u
 }
 
-// --- mock mailer ---
-
 type sentMail struct{ to, link string }
 
-// changedMail is a password-changed notice. It has its own channel so that
-// next and none keep seeing only reset-link mails.
 type changedMail struct {
 	to        string
 	changedAt time.Time
@@ -277,7 +263,6 @@ func (m *mockMailer) SendPasswordReset(_ context.Context, to, link string) error
 	return nil
 }
 
-// next waits for the next mail sent in the background.
 func (m *mockMailer) next(t *testing.T) sentMail {
 	t.Helper()
 	select {
@@ -289,7 +274,6 @@ func (m *mockMailer) next(t *testing.T) sentMail {
 	}
 }
 
-// none checks that no mail is sent within a short grace period.
 func (m *mockMailer) none(t *testing.T) {
 	t.Helper()
 	select {
@@ -323,7 +307,6 @@ func newAuthSvcWithURL(t *testing.T, users *mockUserRepo, tokens *mockTokenCache
 	return service.NewAuthService(users, tokens, gen, key, &key.PublicKey, mailer, mustParseResetURL(t, resetURL), pub), mailer
 }
 
-// tokenFromLink extracts ?token= from a mailed reset link.
 func tokenFromLink(t *testing.T, link string) string {
 	t.Helper()
 	u, err := url.Parse(link)
@@ -342,8 +325,6 @@ func sha256Hex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// --- Register tests ---
-
 func TestRegister_OK(t *testing.T) {
 	svc := newAuthSvc(t, newMockUserRepo(), newMockTokenCache())
 	pair, err := svc.Register(context.Background(), "a@b.com", "secret123")
@@ -358,18 +339,20 @@ func TestRegister_OK(t *testing.T) {
 func TestRegister_DuplicateEmail(t *testing.T) {
 	repo := newMockUserRepo()
 	svc := newAuthSvc(t, repo, newMockTokenCache())
-	svc.Register(context.Background(), "a@b.com", "password1") //nolint:errcheck
+	if _, err := svc.Register(context.Background(), "a@b.com", "password1"); err != nil {
+		t.Fatal(err)
+	}
 	_, err := svc.Register(context.Background(), "a@b.com", "password2")
 	if !errors.Is(err, service.ErrEmailTaken) {
 		t.Errorf("want ErrEmailTaken, got %v", err)
 	}
 }
 
-// --- Login tests ---
-
 func TestLogin_OK(t *testing.T) {
 	svc := newAuthSvc(t, newMockUserRepo(), newMockTokenCache())
-	svc.Register(context.Background(), "a@b.com", "secret123") //nolint:errcheck
+	if _, err := svc.Register(context.Background(), "a@b.com", "secret123"); err != nil {
+		t.Fatal(err)
+	}
 	pair, err := svc.Login(context.Background(), "a@b.com", "secret123")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -381,7 +364,9 @@ func TestLogin_OK(t *testing.T) {
 
 func TestLogin_WrongPassword(t *testing.T) {
 	svc := newAuthSvc(t, newMockUserRepo(), newMockTokenCache())
-	svc.Register(context.Background(), "a@b.com", "secret123") //nolint:errcheck
+	if _, err := svc.Register(context.Background(), "a@b.com", "secret123"); err != nil {
+		t.Fatal(err)
+	}
 	_, err := svc.Login(context.Background(), "a@b.com", "wrongpass")
 	if !errors.Is(err, service.ErrInvalidCredentials) {
 		t.Errorf("want ErrInvalidCredentials, got %v", err)
@@ -399,9 +384,11 @@ func TestLogin_UnknownEmail(t *testing.T) {
 func TestLogin_LockedAccount_RejectsCorrectPassword(t *testing.T) {
 	svc := newAuthSvc(t, newMockUserRepo(), newMockTokenCache())
 	ctx := context.Background()
-	svc.Register(ctx, "a@b.com", "secret123") //nolint:errcheck
+	if _, err := svc.Register(ctx, "a@b.com", "secret123"); err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 5; i++ {
-		svc.Login(ctx, "a@b.com", "wrongpass") //nolint:errcheck
+		_, _ = svc.Login(ctx, "a@b.com", "wrongpass")
 	}
 	_, err := svc.Login(ctx, "a@b.com", "secret123")
 	if !errors.Is(err, service.ErrAccountLocked) {
@@ -424,7 +411,9 @@ func TestLogin_UnknownEmail_LocksLikeKnownEmail(t *testing.T) {
 func TestLogin_EmailIsCaseInsensitive(t *testing.T) {
 	svc := newAuthSvc(t, newMockUserRepo(), newMockTokenCache())
 	ctx := context.Background()
-	svc.Register(ctx, "User@B.com", "secret123") //nolint:errcheck
+	if _, err := svc.Register(ctx, "User@B.com", "secret123"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := svc.Login(ctx, " user@b.COM ", "secret123"); err != nil {
 		t.Errorf("want login ok with different email case, got %v", err)
 	}
@@ -433,9 +422,11 @@ func TestLogin_EmailIsCaseInsensitive(t *testing.T) {
 func TestLogin_LockoutSharedAcrossEmailCase(t *testing.T) {
 	svc := newAuthSvc(t, newMockUserRepo(), newMockTokenCache())
 	ctx := context.Background()
-	svc.Register(ctx, "a@b.com", "secret123") //nolint:errcheck
+	if _, err := svc.Register(ctx, "a@b.com", "secret123"); err != nil {
+		t.Fatal(err)
+	}
 	for _, e := range []string{"a@b.com", "A@b.com", "a@B.com", "A@B.com", "a@b.COM"} {
-		svc.Login(ctx, e, "wrongpass") //nolint:errcheck
+		_, _ = svc.Login(ctx, e, "wrongpass")
 	}
 	_, err := svc.Login(ctx, "a@b.com", "secret123")
 	if !errors.Is(err, service.ErrAccountLocked) {
@@ -451,8 +442,6 @@ func TestRegister_ShortPassword(t *testing.T) {
 	}
 }
 
-// --- Refresh tests ---
-
 func TestRefresh_OK(t *testing.T) {
 	cache := newMockTokenCache()
 	svc := newAuthSvc(t, newMockUserRepo(), cache)
@@ -465,7 +454,6 @@ func TestRefresh_OK(t *testing.T) {
 	if newPair.AccessToken == "" || newPair.RefreshToken == "" {
 		t.Error("expected non-empty tokens after refresh")
 	}
-	// old refresh token must be consumed
 	_, err = svc.Refresh(context.Background(), pair.RefreshToken)
 	if !errors.Is(err, service.ErrInvalidToken) {
 		t.Errorf("want ErrInvalidToken on reuse, got %v", err)
@@ -479,8 +467,6 @@ func TestRefresh_InvalidToken(t *testing.T) {
 		t.Errorf("want ErrInvalidToken, got %v", err)
 	}
 }
-
-// --- ParseAccessToken tests ---
 
 func TestParseAccessToken_OK(t *testing.T) {
 	repo := newMockUserRepo()
@@ -516,8 +502,6 @@ func TestRegister_PasswordTooLongForBcrypt(t *testing.T) {
 	}
 }
 
-// --- password reset ---
-
 func TestRequestPasswordReset_UnknownEmail(t *testing.T) {
 	tokens := newMockTokenCache()
 	svc, mailer := newAuthSvcWithMailer(t, newMockUserRepo(), tokens)
@@ -536,7 +520,6 @@ func TestRequestPasswordReset_SendsLinkWithHashedToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Same normalisation as login: case and surrounding spaces do not matter.
 	svc.RequestPasswordReset(context.Background(), "  A@X.com ")
 	mail := mailer.next(t)
 	if mail.to != "a@x.com" {
@@ -558,7 +541,9 @@ func TestRequestPasswordReset_SendsLinkWithHashedToken(t *testing.T) {
 func TestRequestPasswordReset_Cooldown(t *testing.T) {
 	users, tokens := newMockUserRepo(), newMockTokenCache()
 	svc, mailer := newAuthSvcWithMailer(t, users, tokens)
-	svc.Register(context.Background(), "a@x.com", "secret123") //nolint:errcheck
+	if _, err := svc.Register(context.Background(), "a@x.com", "secret123"); err != nil {
+		t.Fatal(err)
+	}
 
 	svc.RequestPasswordReset(context.Background(), "a@x.com")
 	first := tokenFromLink(t, mailer.next(t).link)
@@ -569,7 +554,6 @@ func TestRequestPasswordReset_Cooldown(t *testing.T) {
 	}
 }
 
-// requestResetToken registers email and returns a fresh reset token for it.
 func requestResetToken(t *testing.T, svc *service.AuthService, mailer *mockMailer, email string) string {
 	t.Helper()
 	if _, err := svc.Register(context.Background(), email, "old-password"); err != nil {
@@ -587,7 +571,6 @@ func TestResetPassword_WeakPasswordKeepsToken(t *testing.T) {
 	if err := svc.ResetPassword(context.Background(), token, "short"); !errors.Is(err, service.ErrWeakPassword) {
 		t.Fatalf("want ErrWeakPassword, got %v", err)
 	}
-	// The user fixes the password and retries with the same link.
 	if err := svc.ResetPassword(context.Background(), token, "new-password"); err != nil {
 		t.Errorf("retry with the same link after a weak password: %v", err)
 	}
@@ -631,8 +614,6 @@ func TestResetPassword_OK(t *testing.T) {
 	}
 }
 
-// A refresh that consumed its old token just before a password reset revoked
-// everything must not come out of it with a working token.
 func TestRefresh_RacingPasswordReset(t *testing.T) {
 	users, tokens := newMockUserRepo(), newMockTokenCache()
 	svc, mailer := newAuthSvcWithMailer(t, users, tokens)
@@ -685,7 +666,6 @@ func TestResetPassword_RetriesRevokeAfterChange(t *testing.T) {
 	users, tokens := newMockUserRepo(), newMockTokenCache()
 	svc, mailer := newAuthSvcWithMailer(t, users, tokens)
 	token := requestResetToken(t, svc, mailer, "a@x.com")
-	// first revoke ok, the one after the password change fails once
 	tokens.revokeErrs = []error{nil, errors.New("redis timeout")}
 
 	if err := svc.ResetPassword(context.Background(), token, "new-password"); err != nil {
@@ -700,8 +680,6 @@ func TestLogin_RacingPasswordReset(t *testing.T) {
 	users, tokens := newMockUserRepo(), newMockTokenCache()
 	svc, mailer := newAuthSvcWithMailer(t, users, tokens)
 	requestResetToken(t, svc, mailer, "a@x.com")
-	// A reset revoked everything just after this login started checking the
-	// old password.
 	tokens.revokedAt[users.users["a@x.com"].ID] = time.Now().Add(time.Second)
 
 	if _, err := svc.Login(context.Background(), "a@x.com", "old-password"); !errors.Is(err, service.ErrInvalidCredentials) {
@@ -709,9 +687,6 @@ func TestLogin_RacingPasswordReset(t *testing.T) {
 	}
 }
 
-// The request must not wait for the user lookup or storage: otherwise
-// registered emails take measurably longer than unknown ones, and a storage
-// error would surface as a different status code.
 func TestRequestPasswordReset_ReturnsBeforeLookup(t *testing.T) {
 	users := newMockUserRepo()
 	users.getByEmailGate = make(chan struct{})
@@ -733,12 +708,13 @@ func TestRequestPasswordReset_ReturnsBeforeLookup(t *testing.T) {
 func TestRequestPasswordReset_StoreFailureReleasesSlot(t *testing.T) {
 	users, tokens := newMockUserRepo(), newMockTokenCache()
 	svc, mailer := newAuthSvcWithMailer(t, users, tokens)
-	svc.Register(context.Background(), "a@x.com", "secret123") //nolint:errcheck
+	if _, err := svc.Register(context.Background(), "a@x.com", "secret123"); err != nil {
+		t.Fatal(err)
+	}
 	tokens.storeResetErrs = []error{errors.New("redis timeout")}
 
 	svc.RequestPasswordReset(context.Background(), "a@x.com")
 	mailer.none(t)
-	// The retry right after the failure must not be swallowed by the cooldown.
 	svc.RequestPasswordReset(context.Background(), "a@x.com")
 	if mail := mailer.next(t); mail.to != "a@x.com" {
 		t.Errorf("retry mailed %q", mail.to)
@@ -759,11 +735,11 @@ func TestParseResetURL(t *testing.T) {
 	}
 	for _, bad := range []string{
 		"",
-		"example.com/reset",       // no scheme: mailed as an unclickable link
-		"/reset-password",         // relative
-		"ftp://example.com/reset", // not http(s)
-		"https:///reset-password", // no host
-		"https://app.example.com/reset?token=fixed", // would be overwritten silently
+		"example.com/reset",
+		"/reset-password",
+		"ftp://example.com/reset",
+		"https:///reset-password",
+		"https://app.example.com/reset?token=fixed",
 		"://bad",
 	} {
 		if _, err := service.ParseResetURL(bad); err == nil {
@@ -781,7 +757,9 @@ func disableUser(t *testing.T, users *mockUserRepo, email string) {
 func TestLogin_DisabledUserCorrectPassword(t *testing.T) {
 	users := newMockUserRepo()
 	svc := newAuthSvc(t, users, newMockTokenCache())
-	svc.Register(context.Background(), "a@b.com", "secret123") //nolint:errcheck
+	if _, err := svc.Register(context.Background(), "a@b.com", "secret123"); err != nil {
+		t.Fatal(err)
+	}
 	disableUser(t, users, "a@b.com")
 
 	_, err := svc.Login(context.Background(), "a@b.com", "secret123")
@@ -793,7 +771,9 @@ func TestLogin_DisabledUserCorrectPassword(t *testing.T) {
 func TestLogin_DisabledUserWrongPassword(t *testing.T) {
 	users := newMockUserRepo()
 	svc := newAuthSvc(t, users, newMockTokenCache())
-	svc.Register(context.Background(), "a@b.com", "secret123") //nolint:errcheck
+	if _, err := svc.Register(context.Background(), "a@b.com", "secret123"); err != nil {
+		t.Fatal(err)
+	}
 	disableUser(t, users, "a@b.com")
 
 	_, err := svc.Login(context.Background(), "a@b.com", "wrongpass")
@@ -873,14 +853,11 @@ func TestResetPassword_InvalidTokenNoNotify(t *testing.T) {
 	}
 }
 
-// Once the new hash is saved the password has changed, even if the reset then
-// fails because sessions could not be revoked. The owner must still be told.
 func TestResetPassword_RevokeFailsAfterChange_StillNotifies(t *testing.T) {
 	users, tokens := newMockUserRepo(), newMockTokenCache()
 	pub := newChanPub(nil)
 	svc, mailer := newAuthSvcWithPub(t, users, tokens, pub)
 	token := requestResetToken(t, svc, mailer, "a@x.com")
-	// first revoke ok, every retry after the change fails
 	down := errors.New("redis timeout")
 	tokens.revokeErrs = []error{nil, down, down, down}
 
@@ -953,7 +930,9 @@ func TestLogin_MetricsByResult(t *testing.T) {
 
 	t.Run("ok", func(t *testing.T) {
 		svc := newAuthSvc(t, newMockUserRepo(), newMockTokenCache())
-		svc.Register(ctx, "a@b.com", "secret123") //nolint:errcheck
+		if _, err := svc.Register(ctx, "a@b.com", "secret123"); err != nil {
+			t.Fatal(err)
+		}
 		before := count("ok")
 		if _, err := svc.Login(ctx, "a@b.com", "secret123"); err != nil {
 			t.Fatal(err)
@@ -964,7 +943,9 @@ func TestLogin_MetricsByResult(t *testing.T) {
 	})
 	t.Run("wrong password", func(t *testing.T) {
 		svc := newAuthSvc(t, newMockUserRepo(), newMockTokenCache())
-		svc.Register(ctx, "a@b.com", "secret123") //nolint:errcheck
+		if _, err := svc.Register(ctx, "a@b.com", "secret123"); err != nil {
+			t.Fatal(err)
+		}
 		before := count("fail")
 		if _, err := svc.Login(ctx, "a@b.com", "wrongpass"); !errors.Is(err, service.ErrInvalidCredentials) {
 			t.Fatalf("want ErrInvalidCredentials, got %v", err)
@@ -975,9 +956,11 @@ func TestLogin_MetricsByResult(t *testing.T) {
 	})
 	t.Run("locked", func(t *testing.T) {
 		svc := newAuthSvc(t, newMockUserRepo(), newMockTokenCache())
-		svc.Register(ctx, "a@b.com", "secret123") //nolint:errcheck
+		if _, err := svc.Register(ctx, "a@b.com", "secret123"); err != nil {
+			t.Fatal(err)
+		}
 		for i := 0; i < 5; i++ {
-			svc.Login(ctx, "a@b.com", "wrongpass") //nolint:errcheck
+			_, _ = svc.Login(ctx, "a@b.com", "wrongpass")
 		}
 		before := count("locked")
 		if _, err := svc.Login(ctx, "a@b.com", "secret123"); !errors.Is(err, service.ErrAccountLocked) {
@@ -989,7 +972,6 @@ func TestLogin_MetricsByResult(t *testing.T) {
 	})
 }
 
-// failingLockoutCache makes the first Redis call of a login fail.
 type failingLockoutCache struct{ *mockTokenCache }
 
 func (failingLockoutCache) GetLockout(context.Context, string) (int64, error) {

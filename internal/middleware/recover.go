@@ -9,10 +9,6 @@ import (
 	"github.com/april/shorten-link/internal/logger"
 )
 
-// Recover turns a handler panic into a logged error and a JSON 500, instead of
-// net/http's default of dropping the connection. If the handler already started
-// the response, the status cannot change, so only the log is written.
-// http.ErrAbortHandler is re-panicked: it is net/http's deliberate way to abort.
 func Recover(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &statusRecorder{ResponseWriter: w}
@@ -21,7 +17,7 @@ func Recover(next http.Handler) http.Handler {
 			if p == nil {
 				return
 			}
-			if p == http.ErrAbortHandler { //nolint:errorlint // sentinel compared as net/http does
+			if p == http.ErrAbortHandler {
 				panic(p)
 			}
 			logger.FromContext(r.Context()).Error("panic recovered",

@@ -116,7 +116,7 @@ func (f adminCheckerFunc) IsActiveAdmin(_ context.Context, userID int64) (bool, 
 func TestRequireAdmin(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
-		userID     int64 // 0 = no user in context
+		userID     int64
 		isAdmin    bool
 		checkErr   error
 		wantStatus int

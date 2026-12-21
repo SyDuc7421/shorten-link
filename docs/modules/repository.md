@@ -55,6 +55,8 @@ translate them:
   sorted order: `UPDATE links SET clicks = clicks + ?`, then an upsert into
   `analytics_daily` for today (UTC) keyed on `(link_id, stat_date)`. Either the
   whole batch is counted, totals and per-day rows together, or none of it is.
+  If the rollback after a failed statement also fails, both errors are
+  returned, joined.
   A code whose link was deleted since the click updates nothing and is
   skipped. Sorting the codes means concurrent workers take row locks in the
   same order and cannot deadlock. That relies on `(link_id, stat_date)` being
@@ -93,6 +95,7 @@ search is `LIKE '%q%'` with `%`, `_` and `\` in the query escaped
 `DeleteLink`, `SetRole`, `CreateAdmin`) each run in one transaction: lock the row with
 `SELECT ... FOR UPDATE`, change it, and insert the `audit_log` row. If any step
 fails, nothing is kept, so there is never a change without its audit entry.
+A failed rollback is joined onto the returned error.
 When the row is already in the requested state (same disabled flag, role or
 quota), nothing is written and no audit row is added; the methods that return
 `changed` report `false`. Unknown IDs, codes or emails give

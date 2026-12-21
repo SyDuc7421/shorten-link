@@ -10,21 +10,19 @@ import (
 	"strings"
 	"time"
 
-	"github.com/april/shorten-link/internal/ctxkey"
+	"go.uber.org/zap"
+
+	"github.com/april/shorten-link/internal/logger"
 	"github.com/april/shorten-link/internal/metrics"
 	"github.com/april/shorten-link/pkg/idgen"
 )
 
-// ErrInvalidURL is returned when the URL scheme is not http or https.
 var ErrInvalidURL = errors.New("service: URL must use http or https scheme")
 
-// Publisher publishes domain events (implemented by messaging in Phase 4).
 type Publisher interface {
 	Publish(ctx context.Context, routingKey string, payload any) error
 }
 
-// NoopPublisher is a Publisher that discards all events.
-// Used until messaging is wired in Phase 4.
 type NoopPublisher struct{}
 
 func (NoopPublisher) Publish(_ context.Context, _ string, _ any) error { return nil }
@@ -32,8 +30,6 @@ func (NoopPublisher) Publish(_ context.Context, _ string, _ any) error { return 
 const (
 	cacheTTL = 24 * time.Hour
 
-	// disabledMarker is cached instead of a URL for a disabled link, so clicks
-	// on a disabled (often abusive) link do not each query MySQL.
 	disabledMarker   = "!disabled"
 	disabledCacheTTL = 5 * time.Minute
 	publishTimeout   = 2 * time.Second
@@ -42,7 +38,6 @@ const (
 	maxCodeAttempts = 3
 )
 
-// LinkService implements business logic for link shortening.
 type LinkService struct {
 	repo  LinkRepository
 	cache LinkCache
@@ -50,13 +45,10 @@ type LinkService struct {
 	pub   Publisher
 }
 
-// NewLinkService constructs a LinkService.
 func NewLinkService(repo LinkRepository, cache LinkCache, gen *idgen.Generator, pub Publisher) *LinkService {
 	return &LinkService{repo: repo, cache: cache, gen: gen, pub: pub}
 }
 
-// Shorten validates rawURL, persists it under alias (or a generated code when
-// alias is empty), and warms the cache.
 func (s *LinkService) Shorten(ctx context.Context, userID int64, rawURL, alias string, expiresAt *time.Time) (*Link, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
@@ -75,9 +67,6 @@ func (s *LinkService) Shorten(ctx context.Context, userID int64, rawURL, alias s
 		return nil, err
 	}
 
-	// Link IDs are time-ordered, so links created today (UTC) are those with
-	// id >= the smallest ID of today's midnight. Concurrent requests can each
-	// pass this check and overshoot by a few; the create rate limit bounds that.
 	midnight := time.Now().UTC().Truncate(24 * time.Hour)
 	quota, err := s.repo.QuotaUsage(ctx, userID, idgen.MinIDAt(midnight))
 	if err != nil {
@@ -95,8 +84,6 @@ func (s *LinkService) Shorten(ctx context.Context, userID int64, rawURL, alias s
 		OriginalURL: rawURL,
 		ExpiresAt:   expiresAt,
 	}
-	// A generated code can collide with an existing alias; draw a new ID then.
-	// An alias is the user's choice, so it gets exactly one attempt.
 	attempts := maxCodeAttempts
 	if alias != "" {
 		attempts = 1
@@ -123,17 +110,14 @@ func (s *LinkService) Shorten(ctx context.Context, userID int64, rawURL, alias s
 			ttl = until
 		}
 	}
-	s.cache.Set(ctx, code, rawURL, ttl) //nolint:errcheck
+	s.cacheSet(ctx, code, rawURL, ttl)
 
-	s.publishAsync(ctx, "link.created", map[string]any{"code": code, "user_id": userID})
+	publishAsync(ctx, s.pub, "link.created", map[string]any{"code": code, "user_id": userID})
 
 	metrics.LinkCreated()
 	return link, nil
 }
 
-// CheckAlias reports whether alias can be used for a new link. reason is
-// "invalid", "reserved" or "taken" when it cannot. The answer can go stale
-// before Shorten runs, which still returns ErrCodeTaken in that case.
 func (s *LinkService) CheckAlias(ctx context.Context, alias string) (available bool, reason string, err error) {
 	if reason := aliasProblem(alias); reason != "" {
 		return false, reason, nil
@@ -150,11 +134,8 @@ func (s *LinkService) CheckAlias(ctx context.Context, alias string) (available b
 
 var aliasPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{3,16}$`)
 
-// reservedAliases are paths served by other routes, so a link there could
-// never be opened.
 var reservedAliases = []string{"api", "docs", "healthz", "metrics"}
 
-// aliasProblem returns "invalid", "reserved" or "" for a usable alias.
 func aliasProblem(alias string) string {
 	if !aliasPattern.MatchString(alias) {
 		return "invalid"
@@ -167,8 +148,6 @@ func aliasProblem(alias string) string {
 	return ""
 }
 
-// Resolve returns the original URL for a short code.
-// Redis-first; falls back to MySQL on miss. Click event is published async.
 func (s *LinkService) Resolve(ctx context.Context, code string) (_ string, err error) {
 	defer func() { metrics.Redirect(redirectOutcome(err)) }()
 
@@ -185,7 +164,7 @@ func (s *LinkService) Resolve(ctx context.Context, code string) (_ string, err e
 		if rawURL == disabledMarker {
 			return "", ErrLinkDisabled
 		}
-		s.publishAsync(ctx, "link.clicked", map[string]any{"code": code})
+		publishAsync(ctx, s.pub, "link.clicked", map[string]any{"code": code})
 		return rawURL, nil
 	}
 
@@ -194,7 +173,7 @@ func (s *LinkService) Resolve(ctx context.Context, code string) (_ string, err e
 		return "", fmt.Errorf("service: resolve: %w", err)
 	}
 	if link.DisabledAt != nil || link.OwnerDisabled {
-		s.cache.Set(ctx, code, disabledMarker, disabledCacheTTL) //nolint:errcheck
+		s.cacheSet(ctx, code, disabledMarker, disabledCacheTTL)
 		return "", ErrLinkDisabled
 	}
 	if link.ExpiresAt != nil && time.Now().After(*link.ExpiresAt) {
@@ -207,13 +186,12 @@ func (s *LinkService) Resolve(ctx context.Context, code string) (_ string, err e
 			ttl = until
 		}
 	}
-	s.cache.Set(ctx, code, link.OriginalURL, ttl) //nolint:errcheck
-	s.publishAsync(ctx, "link.clicked", map[string]any{"code": code})
+	s.cacheSet(ctx, code, link.OriginalURL, ttl)
+	publishAsync(ctx, s.pub, "link.clicked", map[string]any{"code": code})
 
 	return link.OriginalURL, nil
 }
 
-// redirectOutcome maps Resolve's final error to the redirect metric label.
 func redirectOutcome(err error) string {
 	switch {
 	case err == nil:
@@ -227,32 +205,22 @@ func redirectOutcome(err error) string {
 	}
 }
 
-// publishAsync fires an event without blocking the request. The timeout bounds
-// how long each goroutine can live if the broker stalls.
-// The request ID is copied from reqCtx so the worker can log it.
-func (s *LinkService) publishAsync(reqCtx context.Context, routingKey string, payload any) {
-	rid, hasRID := ctxkey.RequestID(reqCtx)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
-		defer cancel()
-		if hasRID {
-			ctx = ctxkey.SetRequestID(ctx, rid)
-		}
-		s.pub.Publish(ctx, routingKey, payload) //nolint:errcheck
-	}()
-}
-
-// Delete removes a link from MySQL and invalidates the cache.
 func (s *LinkService) Delete(ctx context.Context, code string, userID int64) error {
 	if err := s.repo.Delete(ctx, code, userID); err != nil {
 		return fmt.Errorf("service: delete: %w", err)
 	}
-	s.cache.Delete(ctx, code) //nolint:errcheck
+	if err := s.cache.Delete(ctx, code); err != nil {
+		logger.FromContext(ctx).Warn("cache delete", zap.String("code", code), zap.Error(err))
+	}
 	return nil
 }
 
-// ListByUser returns up to limit links of a user with id > afterID (the
-// handler asks for one row more than a page).
+func (s *LinkService) cacheSet(ctx context.Context, code, value string, ttl time.Duration) {
+	if err := s.cache.Set(ctx, code, value, ttl); err != nil {
+		logger.FromContext(ctx).Warn("cache set", zap.String("code", code), zap.Error(err))
+	}
+}
+
 func (s *LinkService) ListByUser(ctx context.Context, userID int64, afterID int64, limit int) ([]*Link, error) {
 	links, err := s.repo.ListByUser(ctx, userID, afterID, limit)
 	if err != nil {
@@ -261,20 +229,19 @@ func (s *LinkService) ListByUser(ctx context.Context, userID int64, afterID int6
 	return links, nil
 }
 
-// privateRanges lists CIDR blocks that must not be targeted via shortened links.
 var privateRanges = func() []*net.IPNet {
 	cidrs := []string{
 		"0.0.0.0/8", // "this network"; 0.0.0.0 reaches localhost on Linux
 		"10.0.0.0/8",
-		"100.64.0.0/10", // carrier-grade NAT
+		"100.64.0.0/10",
 		"172.16.0.0/12",
 		"192.168.0.0/16",
 		"127.0.0.0/8",
-		"169.254.0.0/16", // link-local
+		"169.254.0.0/16",
 		"::/128",
 		"::1/128",
-		"fe80::/10", // IPv6 link-local
-		"fc00::/7",  // IPv6 ULA
+		"fe80::/10",
+		"fc00::/7",
 	}
 	nets := make([]*net.IPNet, 0, len(cidrs))
 	for _, c := range cidrs {
@@ -284,8 +251,6 @@ var privateRanges = func() []*net.IPNet {
 	return nets
 }()
 
-// checkSSRF returns ErrForbiddenURL if u targets a private/internal address or
-// uses a non-HTTP/S scheme (scheme validation is already done by the caller).
 func checkSSRF(ctx context.Context, u *url.URL) error {
 	host := u.Hostname()
 	if host == "" || host == "localhost" {
@@ -293,7 +258,6 @@ func checkSSRF(ctx context.Context, u *url.URL) error {
 	}
 	ip := net.ParseIP(host)
 	if ip == nil {
-		// Hostname — resolve to check. Unresolvable hosts are rejected.
 		ctx, cancel := context.WithTimeout(ctx, dnsTimeout)
 		defer cancel()
 		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)

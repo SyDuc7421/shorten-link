@@ -18,13 +18,11 @@ const adminUsage = `usage: server admin create <email>   (password from ADMIN_PA
        server admin grant <email>
        server admin revoke <email>`
 
-// adminSetter is the part of AdminService the admin command needs.
 type adminSetter interface {
 	SetAdmin(ctx context.Context, email string, admin bool) (bool, error)
 	CreateAdmin(ctx context.Context, email, password string) (created bool, err error)
 }
 
-// cliAdmin binds an ID generator to AdminService.CreateAdmin for the CLI.
 type cliAdmin struct {
 	*service.AdminService
 	gen *idgen.Generator
@@ -34,9 +32,6 @@ func (c cliAdmin) CreateAdmin(ctx context.Context, email, password string) (bool
 	return c.AdminService.CreateAdmin(ctx, c.gen.NextID(), email, password)
 }
 
-// adminMain runs "server admin ...". It loads the full config (so every
-// required variable, JWT key paths included, must be set, as in the server's
-// own container) but connects only to MySQL. Returns the process exit code.
 func adminMain(args []string) int {
 	cfg, err := config.Load()
 	if err != nil {
@@ -58,18 +53,13 @@ func adminMain(args []string) int {
 		return 1
 	}
 
-	// SetAdmin and CreateAdmin touch neither the cache nor tokens, so they are nil here.
 	svc := cliAdmin{service.NewAdminService(repository.NewAdminMySQL(db), repository.NewUserMySQL(db), nil, nil, service.NoopPublisher{}), gen}
-	// The password comes from the environment, never from argv, so it does
-	// not end up in shell history or the process list.
 	return runAdminCommand(ctx, args, svc, os.Getenv("ADMIN_PASSWORD"), os.Stdout)
 }
 
-// runAdminCommand creates an admin, or grants or revokes the admin role.
-// Exit codes: 0 done (or nothing to do), 1 failed, 2 bad usage.
 func runAdminCommand(ctx context.Context, args []string, svc adminSetter, password string, out io.Writer) int {
 	msg, code := adminCommand(ctx, args, svc, password)
-	fmt.Fprintln(out, msg) //nolint:errcheck // nothing useful to do if stdout fails
+	_, _ = fmt.Fprintln(out, msg)
 	return code
 }
 

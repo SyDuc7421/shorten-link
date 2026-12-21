@@ -15,8 +15,6 @@ import (
 	"github.com/april/shorten-link/internal/service"
 )
 
-// mockAdminSvc implements handler.AdminServicer. Unset functions panic, so a
-// test only wires what it expects to be called.
 type mockAdminSvc struct {
 	meFn          func(ctx context.Context, userID int64) (*service.User, error)
 	listUsersFn   func(ctx context.Context, f service.UserFilter) ([]*service.AdminUser, error)
@@ -78,7 +76,6 @@ func newAdminMux(svc handler.AdminServicer) *http.ServeMux {
 	return mux
 }
 
-// adminDo sends a request as admin user 1.
 func adminDo(mux http.Handler, method, target, body string) *httptest.ResponseRecorder {
 	req := withUserID(httptest.NewRequest(method, target, bytes.NewBufferString(body)), 1)
 	w := httptest.NewRecorder()
@@ -103,7 +100,7 @@ func TestAdminHandler_ListUsers_StringIDsAndCursor(t *testing.T) {
 	var got service.UserFilter
 	mux := newAdminMux(&mockAdminSvc{listUsersFn: func(_ context.Context, f service.UserFilter) ([]*service.AdminUser, error) {
 		got = f
-		users := make([]*service.AdminUser, service.AdminPageSize+1) // one extra: an older page exists
+		users := make([]*service.AdminUser, service.AdminPageSize+1)
 		for i := range users {
 			users[i] = &service.AdminUser{ID: bigID - int64(i), Email: "u@x.com", Role: "user"}
 		}
@@ -120,7 +117,9 @@ func TestAdminHandler_ListUsers_StringIDsAndCursor(t *testing.T) {
 		Users []map[string]any `json:"users"`
 		Next  string           `json:"next_cursor"`
 	}
-	json.Unmarshal(w.Body.Bytes(), &resp) //nolint:errcheck
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
 	if len(resp.Users) != service.AdminPageSize {
 		t.Errorf("want %d users (extra row dropped), got %d", service.AdminPageSize, len(resp.Users))
 	}
@@ -144,7 +143,9 @@ func TestAdminHandler_LastPageHasEmptyCursor(t *testing.T) {
 		Links []map[string]any `json:"links"`
 		Next  string           `json:"next_cursor"`
 	}
-	json.Unmarshal(w.Body.Bytes(), &resp) //nolint:errcheck
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
 	if resp.Next != "" {
 		t.Errorf("want empty next_cursor, got %q", resp.Next)
 	}
@@ -168,7 +169,9 @@ func TestAdminHandler_FullLastPageHasEmptyCursor(t *testing.T) {
 		Entries []map[string]any `json:"entries"`
 		Next    string           `json:"next_cursor"`
 	}
-	json.Unmarshal(w.Body.Bytes(), &resp) //nolint:errcheck
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
 	if len(resp.Entries) != service.AdminPageSize || resp.Next != "" {
 		t.Errorf("entries=%d next=%q, want %d and empty", len(resp.Entries), resp.Next, service.AdminPageSize)
 	}
@@ -206,7 +209,9 @@ func TestAdminHandler_GetUserDetail(t *testing.T) {
 	}})
 	w := adminDo(mux, "GET", "/api/admin/users/42", "")
 	var u map[string]any
-	json.Unmarshal(w.Body.Bytes(), &u) //nolint:errcheck
+	if err := json.Unmarshal(w.Body.Bytes(), &u); err != nil {
+		t.Fatal(err)
+	}
 	if w.Code != http.StatusOK || u["id"] != "42" || u["links_today"] != float64(3) || u["total_clicks"] != float64(9) {
 		t.Errorf("got %d %v", w.Code, u)
 	}
@@ -322,7 +327,9 @@ func TestAdminHandler_Audit(t *testing.T) {
 	var resp struct {
 		Entries []map[string]any `json:"entries"`
 	}
-	json.Unmarshal(w.Body.Bytes(), &resp) //nolint:errcheck
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
 	actor, _ := resp.Entries[0]["actor"].(map[string]any)
 	meta, _ := resp.Entries[0]["metadata"].(map[string]any)
 	if actor["id"] != "1" || actor["email"] != "a@x.com" || meta["code"] != "abc" || resp.Entries[0]["resource_id"] != "10" {

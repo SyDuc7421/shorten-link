@@ -10,31 +10,24 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// ConnStatus reports whether a connection is down (*amqp.Connection and
-// *messaging.Publisher both satisfy it).
 type ConnStatus interface {
 	IsClosed() bool
 }
 
-// HealthChecker holds the dependency clients used for liveness probes.
 type HealthChecker struct {
 	db   *sqlx.DB
 	rdb  *redis.Client
 	amqp ConnStatus
 }
 
-// NewHealthChecker constructs a HealthChecker.
 func NewHealthChecker(db *sqlx.DB, rdb *redis.Client, conn ConnStatus) *HealthChecker {
 	return &HealthChecker{db: db, rdb: rdb, amqp: conn}
 }
 
-// Register mounts the health route onto mux.
 func (h *HealthChecker) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz", h.Health)
 }
 
-// Health handles GET /healthz.
-// Returns 200 with all statuses when healthy; 503 if any dependency is down.
 func (h *HealthChecker) Health(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
@@ -66,5 +59,5 @@ func (h *HealthChecker) Health(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(status) //nolint:errcheck
+	_ = json.NewEncoder(w).Encode(status)
 }

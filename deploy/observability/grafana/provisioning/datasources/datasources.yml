@@ -1,4 +1,3 @@
-# UIDs are fixed: the provisioned dashboards reference them.
 apiVersion: 1
 
 datasources:

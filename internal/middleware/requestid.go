@@ -12,8 +12,6 @@ import (
 	"github.com/april/shorten-link/internal/logger"
 )
 
-// validRequestID is the only shape of client-supplied ID we accept; anything else
-// could inject into logs or AMQP headers.
 var validRequestID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func RequestID(base *zap.Logger) func(http.Handler) http.Handler {

@@ -152,13 +152,11 @@ func TestLogMailer_LogsLink(t *testing.T) {
 }
 
 type fakeOpts struct {
-	cert        *tls.Certificate // required for implicitTLS and startTLS
-	implicitTLS bool             // TLS from the first byte (port 465 style)
-	startTLS    bool             // advertise and accept STARTTLS
+	cert        *tls.Certificate
+	implicitTLS bool
+	startTLS    bool
 }
 
-// fakeSMTP accepts one SMTP session and returns what it received after MAIL,
-// prefixed with "tls:" if the session was encrypted by then.
 func fakeSMTP(t *testing.T, opts fakeOpts) (addr string, got <-chan string) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -179,7 +177,7 @@ func fakeSMTP(t *testing.T, opts fakeOpts) (addr string, got <-chan string) {
 			encrypted = true
 		}
 		r := bufio.NewReader(conn)
-		say := func(s string) { fmt.Fprintf(conn, "%s\r\n", s) } //nolint:errcheck // test server
+		say := func(s string) { _, _ = fmt.Fprintf(conn, "%s\r\n", s) }
 		say("220 fake ESMTP")
 		var data strings.Builder
 		for {
@@ -251,7 +249,6 @@ func sendVia(t *testing.T, m *SMTPMailer) error {
 func TestSMTPMailer_Sends(t *testing.T) {
 	addr, got := fakeSMTP(t, fakeOpts{})
 	host, port := splitHostPort(t, addr)
-	// Plain text is acceptable only because the relay is on loopback.
 	m := NewSMTPMailer(SMTPConfig{Host: host, Port: port, From: "no-reply@example.com"}, zap.NewNop())
 
 	if err := sendVia(t, m); err != nil {
@@ -279,8 +276,6 @@ func TestSMTPMailer_UpgradesWithSTARTTLS(t *testing.T) {
 	}
 }
 
-// A man in the middle can strip STARTTLS from the server's reply. Sending
-// anyway would put the reset link on the wire in clear text.
 func TestSMTPMailer_RefusesPlaintextToRemoteHost(t *testing.T) {
 	addr, got := fakeSMTP(t, fakeOpts{})
 	m := NewSMTPMailer(SMTPConfig{Host: "smtp.example.com", Port: 587, From: "no-reply@example.com"}, zap.NewNop())

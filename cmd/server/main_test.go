@@ -31,7 +31,6 @@ func TestNewMailer(t *testing.T) {
 	}
 	log := zap.NewNop()
 
-	// No SMTP and a local GUI: log the links, for development.
 	for _, local := range []string{"http://localhost:3000/reset-password", "http://127.0.0.1:3000/r", "http://[::1]:3000/r"} {
 		m, err := newMailer(&config.Config{}, parse(local), log)
 		if err != nil {
@@ -42,8 +41,6 @@ func TestNewMailer(t *testing.T) {
 		}
 	}
 
-	// No SMTP but a real GUI: refusing to start beats writing working reset
-	// links to production logs.
 	if _, err := newMailer(&config.Config{}, parse("https://app.example.com/reset-password"), log); err == nil {
 		t.Error("public reset URL without SMTP_HOST: want error")
 	}

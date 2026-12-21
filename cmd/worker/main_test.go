@@ -10,7 +10,6 @@ import (
 	"go.uber.org/zap"
 )
 
-// startConsumers simulates n consumers that return when ctx is cancelled.
 func startConsumers(ctx context.Context, errc chan<- error, n int) {
 	for i := 0; i < n; i++ {
 		go func() {
@@ -26,7 +25,7 @@ func TestWaitForShutdown_ConsumerExitsEarly(t *testing.T) {
 	errc := make(chan error, 2)
 
 	startConsumers(ctx, errc, 1)
-	errc <- errors.New("channel closed") // second consumer dies on its own
+	errc <- errors.New("channel closed")
 
 	done := make(chan bool)
 	go func() {

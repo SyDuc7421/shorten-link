@@ -14,8 +14,6 @@ import (
 	"github.com/april/shorten-link/internal/metrics"
 )
 
-// slidingWindowScript atomically enforces a sliding window rate limit.
-// Returns 1 if the request is allowed, 0 if rate limited.
 var slidingWindowScript = redis.NewScript(`
 local key    = KEYS[1]
 local now    = tonumber(ARGV[1])
@@ -32,9 +30,6 @@ redis.call('PEXPIRE', key, window + 1000)
 return 1
 `)
 
-// RateLimit returns a middleware that limits requests using a Redis sliding window.
-// action is a label used in the Redis key (e.g. "redirect", "create").
-// limit is the max requests per window duration.
 func RateLimit(rdb *redis.Client, action string, limit int, window time.Duration) func(http.Handler) http.Handler {
 	windowMS := window.Milliseconds()
 	retryAfter := strconv.Itoa(int(window.Seconds()))
@@ -50,13 +45,12 @@ func RateLimit(rdb *redis.Client, action string, limit int, window time.Duration
 				[]string{key},
 				now, windowMS, limit, member,
 			).Int()
-			// Fail open: a Redis outage must not take down redirects.
 			if err == nil && allowed == 0 {
 				metrics.RateLimitRejected(action)
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set("Retry-After", retryAfter)
 				w.WriteHeader(http.StatusTooManyRequests)
-				w.Write([]byte(`{"error":"rate limit exceeded"}`)) //nolint:errcheck
+				_, _ = w.Write([]byte(`{"error":"rate limit exceeded"}`))
 				return
 			}
 
@@ -84,6 +78,6 @@ func clientIP(r *http.Request) string {
 
 func uniqueMember() string {
 	b := make([]byte, 8)
-	rand.Read(b) //nolint:errcheck
+	rand.Read(b)
 	return hex.EncodeToString(b)
 }

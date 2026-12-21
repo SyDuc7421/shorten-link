@@ -1,5 +1,3 @@
-// Package metrics holds the Prometheus registry and every metric the server
-// and worker export. Updating a metric never blocks and never returns an error.
 package metrics
 
 import (
@@ -7,8 +5,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 )
 
-// Registry is served on /metrics. It is separate from the default registry so
-// only metrics declared here are exposed.
 var Registry = prometheus.NewRegistry()
 
 var (
@@ -89,11 +85,8 @@ func init() {
 		ClickFlushes, ExpiryScans, ExpiryScanLastSuccess,
 	)
 
-	// Create every worker series up front. A series that first appears at 1
-	// makes increase() return 0, so the DeadLettered alert would miss the first
-	// dead-letter of each worker run. These are the queues the worker consumes
-	// (messaging.QueueClicks, messaging.QueueNotifications; messaging imports
-	// this package, so the names are repeated here).
+	// A series that first appears at 1 makes increase() return 0, so the
+	// DeadLettered alert would miss the first dead-letter of each worker run.
 	for _, q := range []string{"clicks", "notifications"} {
 		for _, r := range []string{"ack", "nack", "dlq"} {
 			WorkerMessages.WithLabelValues(q, r)
@@ -101,8 +94,6 @@ func init() {
 	}
 }
 
-// RegisterPublisherConnected exposes shortlink_rabbitmq_publisher_connected
-// (1 when connected, 0 otherwise). Call it once per process.
 func RegisterPublisherConnected(connected func() bool) {
 	Registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "shortlink_rabbitmq_publisher_connected",

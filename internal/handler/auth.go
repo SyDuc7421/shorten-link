@@ -9,7 +9,6 @@ import (
 	"github.com/april/shorten-link/internal/service"
 )
 
-// AuthServicer is the subset of AuthService used by the auth handler.
 type AuthServicer interface {
 	Register(ctx context.Context, email, password string) (*service.TokenPair, error)
 	Login(ctx context.Context, email, password string) (*service.TokenPair, error)
@@ -18,17 +17,14 @@ type AuthServicer interface {
 	ResetPassword(ctx context.Context, token, password string) error
 }
 
-// AuthHandler holds the HTTP handlers for auth operations.
 type AuthHandler struct {
 	svc AuthServicer
 }
 
-// NewAuthHandler constructs an AuthHandler.
 func NewAuthHandler(svc AuthServicer) *AuthHandler {
 	return &AuthHandler{svc: svc}
 }
 
-// Register mounts auth routes onto mux.
 func (h *AuthHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/auth/register", h.RegisterUser)
 	mux.HandleFunc("POST /api/auth/login", h.Login)
@@ -37,7 +33,6 @@ func (h *AuthHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/auth/reset-password", h.ResetPassword)
 }
 
-// RegisterUser handles POST /api/auth/register
 func (h *AuthHandler) RegisterUser(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email    string `json:"email"`
@@ -69,7 +64,6 @@ func (h *AuthHandler) RegisterUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, tokenResponse(pair))
 }
 
-// Login handles POST /api/auth/login
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email    string `json:"email"`
@@ -105,7 +99,6 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, tokenResponse(pair))
 }
 
-// Refresh handles POST /api/auth/refresh
 func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		RefreshToken string `json:"refresh_token"`
@@ -132,9 +125,6 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, tokenResponse(pair))
 }
 
-// ForgotPassword handles POST /api/auth/forgot-password. It answers 202 for
-// every well-formed request so the response does not reveal whether the email
-// is registered.
 func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email string `json:"email"`
@@ -152,7 +142,6 @@ func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
-// ResetPassword handles POST /api/auth/reset-password
 func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Token    string `json:"token"`

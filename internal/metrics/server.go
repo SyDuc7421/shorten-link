@@ -12,11 +12,6 @@ import (
 	"go.uber.org/zap"
 )
 
-// Serve exposes GET /metrics on :port. Port 0 disables it. The port is bound
-// before Serve returns, so a clash is reported to the caller; serving then
-// continues in the background until ctx is done. The returned channel is
-// closed once shutdown has finished (immediately closed when port is 0), so a
-// caller can wait for it before exiting.
 func Serve(ctx context.Context, port int, log *zap.Logger) (<-chan struct{}, error) {
 	stopped := make(chan struct{})
 	if port == 0 {

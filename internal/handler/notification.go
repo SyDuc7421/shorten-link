@@ -10,14 +10,12 @@ import (
 	"github.com/april/shorten-link/internal/service"
 )
 
-// NotificationServicer is the subset of NotificationService used by handlers.
 type NotificationServicer interface {
 	List(ctx context.Context, userID, beforeID int64) (*service.NotificationPage, error)
 	MarkRead(ctx context.Context, userID, id int64) error
 	MarkAllRead(ctx context.Context, userID int64) error
 }
 
-// NotificationHandler holds the HTTP handlers under /api/notifications.
 type NotificationHandler struct {
 	svc NotificationServicer
 }
@@ -26,7 +24,6 @@ func NewNotificationHandler(svc NotificationServicer) *NotificationHandler {
 	return &NotificationHandler{svc: svc}
 }
 
-// Register mounts the notification routes behind requireAuth.
 func (h *NotificationHandler) Register(mux *http.ServeMux, requireAuth func(http.Handler) http.Handler) {
 	mux.Handle("GET /api/notifications", requireAuth(http.HandlerFunc(h.List)))
 	mux.Handle("POST /api/notifications/read-all", requireAuth(http.HandlerFunc(h.ReadAll)))
@@ -34,7 +31,7 @@ func (h *NotificationHandler) Register(mux *http.ServeMux, requireAuth func(http
 }
 
 func notificationJSON(n *service.Notification) map[string]any {
-	var linkID any // null for password_changed
+	var linkID any
 	if n.LinkID != nil {
 		linkID = idString(*n.LinkID)
 	}
@@ -53,7 +50,6 @@ func notificationJSON(n *service.Notification) map[string]any {
 	}
 }
 
-// List handles GET /api/notifications?cursor=
 func (h *NotificationHandler) List(w http.ResponseWriter, r *http.Request) {
 	userID, ok := ctxkey.UserID(r.Context())
 	if !ok {
@@ -85,7 +81,6 @@ func (h *NotificationHandler) List(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "next_cursor": next, "unread_count": page.Unread})
 }
 
-// MarkRead handles POST /api/notifications/{id}/read
 func (h *NotificationHandler) MarkRead(w http.ResponseWriter, r *http.Request) {
 	userID, ok := ctxkey.UserID(r.Context())
 	if !ok {
@@ -108,7 +103,6 @@ func (h *NotificationHandler) MarkRead(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ReadAll handles POST /api/notifications/read-all
 func (h *NotificationHandler) ReadAll(w http.ResponseWriter, r *http.Request) {
 	userID, ok := ctxkey.UserID(r.Context())
 	if !ok {

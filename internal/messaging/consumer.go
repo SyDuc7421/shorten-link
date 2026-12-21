@@ -17,21 +17,16 @@ const (
 	flushEvery = 2 * time.Second
 )
 
-// ClickConsumer drains the clicks queue and batch-updates click counters.
-// It flushes when 500 events accumulate OR every 2 seconds, whichever comes first.
 type ClickConsumer struct {
 	ch   *amqp.Channel
 	repo service.LinkRepository
 	log  *zap.Logger
 }
 
-// NewClickConsumer constructs a ClickConsumer. ch must already have QoS set if desired.
 func NewClickConsumer(ch *amqp.Channel, repo service.LinkRepository, log *zap.Logger) *ClickConsumer {
 	return &ClickConsumer{ch: ch, repo: repo, log: log}
 }
 
-// Start begins consuming from the clicks queue. It blocks until ctx is cancelled
-// or the channel is closed, flushing any buffered events before returning.
 func (c *ClickConsumer) Start(ctx context.Context) error {
 	if err := c.ch.Qos(batchSize, 0, false); err != nil {
 		return err
@@ -69,7 +64,7 @@ func (c *ClickConsumer) Start(ctx context.Context) error {
 			}
 			if err := json.Unmarshal(d.Body, &evt); err != nil || evt.Code == "" {
 				c.log.Warn("invalid click event, discarding", zap.ByteString("body", d.Body))
-				d.Nack(false, false) //nolint:errcheck
+				nack(c.log, d, false)
 				metrics.WorkerMessage(QueueClicks, "dlq", 1)
 				continue
 			}
@@ -88,7 +83,6 @@ func (c *ClickConsumer) Start(ctx context.Context) error {
 	}
 }
 
-// clickBatch accumulates click deliveries and their per-code counts.
 type clickBatch struct {
 	counts  map[string]int64
 	pending []amqp.Delivery
@@ -103,7 +97,6 @@ func (b *clickBatch) add(d amqp.Delivery, code string) {
 	b.pending = append(b.pending, d)
 }
 
-// flush writes the counts and acks the deliveries, or nacks them on failure.
 func (b *clickBatch) flush(ctx context.Context, repo service.LinkRepository, log *zap.Logger) {
 	if len(b.counts) == 0 {
 		return
@@ -114,15 +107,13 @@ func (b *clickBatch) flush(ctx context.Context, repo service.LinkRepository, log
 	metrics.ClickFlush(len(b.pending), flushDur, err == nil)
 	if err != nil {
 		log.Error("batch update clicks", zap.Error(err), zap.Strings("request_ids", b.requestIDs()))
-		// Retry once; a message that already failed is dead-lettered so a
-		// persistent DB error cannot loop the same batch forever.
 		for _, d := range b.pending {
-			d.Nack(false, !d.Redelivered) //nolint:errcheck
+			nack(log, d, !d.Redelivered)
 			metrics.WorkerMessage(QueueClicks, nackResult(d), 1)
 		}
 	} else {
 		for _, d := range b.pending {
-			d.Ack(false) //nolint:errcheck
+			ack(log, d)
 		}
 		metrics.WorkerMessage(QueueClicks, "ack", len(b.pending))
 	}
@@ -130,8 +121,6 @@ func (b *clickBatch) flush(ctx context.Context, repo service.LinkRepository, log
 	b.pending = b.pending[:0]
 }
 
-// requestIDs lists the request IDs of the pending deliveries (non-empty only,
-// at most batchSize) so a failed batch can be traced back to its requests.
 func (b *clickBatch) requestIDs() []string {
 	var ids []string
 	for _, d := range b.pending {
@@ -142,9 +131,18 @@ func (b *clickBatch) requestIDs() []string {
 	return ids
 }
 
-// nackResult is the worker_messages result for a delivery nacked with
-// requeue=!d.Redelivered: "nack" when it goes back to the queue, "dlq" when
-// it is dead-lettered.
+func ack(log *zap.Logger, d amqp.Delivery) {
+	if err := d.Ack(false); err != nil {
+		log.Warn("ack failed", zap.String("routing_key", d.RoutingKey), zap.Error(err))
+	}
+}
+
+func nack(log *zap.Logger, d amqp.Delivery, requeue bool) {
+	if err := d.Nack(false, requeue); err != nil {
+		log.Warn("nack failed", zap.String("routing_key", d.RoutingKey), zap.Bool("requeue", requeue), zap.Error(err))
+	}
+}
+
 func nackResult(d amqp.Delivery) string {
 	if d.Redelivered {
 		return "dlq"
@@ -152,20 +150,16 @@ func nackResult(d amqp.Delivery) string {
 	return "nack"
 }
 
-// DLQConsumer logs dead-letter messages and acknowledges them.
 type DLQConsumer struct {
 	ch    *amqp.Channel
 	queue string
 	log   *zap.Logger
 }
 
-// NewDLQConsumer constructs a DLQConsumer for the given dead-letter queue.
 func NewDLQConsumer(ch *amqp.Channel, queue string, log *zap.Logger) *DLQConsumer {
 	return &DLQConsumer{ch: ch, queue: queue, log: log}
 }
 
-// Start begins consuming from its dead-letter queue. It blocks until ctx is cancelled or
-// the channel is closed.
 func (c *DLQConsumer) Start(ctx context.Context) error {
 	msgs, err := c.ch.Consume(c.queue, c.queue+"-consumer", false, false, false, false, nil)
 	if err != nil {
@@ -185,12 +179,11 @@ func (c *DLQConsumer) Start(ctx context.Context) error {
 	}
 }
 
-// handle logs one dead-letter delivery and acknowledges it.
 func (c *DLQConsumer) handle(d amqp.Delivery) {
 	c.log.Error("dead-letter message received — manual inspection required",
 		zap.ByteString("body", d.Body),
 		zap.String("routing_key", d.RoutingKey),
 		ridField(requestIDOf(d)),
 	)
-	d.Ack(false) //nolint:errcheck
+	ack(c.log, d)
 }

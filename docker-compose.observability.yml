@@ -1,8 +1,3 @@
-# Observability overlay: metrics, logs, dashboards and alerts for the stack in
-# docker-compose.yml. Use both files together (make observe):
-#   docker compose -f docker-compose.yml -f docker-compose.observability.yml --profile app up -d --build --wait
-# Published ports bind 127.0.0.1 only: Grafana 3000, Prometheus 9090, Alertmanager 9093.
-# Loki, Alloy, cAdvisor and the exporters stay inside the compose network.
 
 services:
   prometheus:
@@ -91,8 +86,6 @@ services:
       - /dev/disk/:/dev/disk:ro
     restart: unless-stopped
 
-  # Local: connects as root. Known gap: on the VPS use a dedicated user with
-  # PROCESS, REPLICATION CLIENT, SELECT.
   mysqld-exporter:
     image: prom/mysqld-exporter:v0.21.0
     command:
@@ -113,8 +106,6 @@ services:
       - redis
     restart: unless-stopped
 
-  # Load generator, started on demand by make load (profile "tools"). Joins the
-  # default network of docker-compose.yml, so it reaches the server as server:8080.
   k6:
     image: grafana/k6:2.4.0
     profiles: ["tools"]

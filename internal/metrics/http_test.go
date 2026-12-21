@@ -76,7 +76,7 @@ func TestMiddleware_TimeoutCountedAs503(t *testing.T) {
 	if d := count("GET", "GET /{code}", 503) - before; d != 1 {
 		t.Fatalf("delta = %v, want 1", d)
 	}
-	time.Sleep(200 * time.Millisecond) // let the abandoned handler finish (race check)
+	time.Sleep(200 * time.Millisecond)
 }
 
 func TestMiddleware_RequestThroughWithContext(t *testing.T) {
@@ -140,7 +140,7 @@ func TestRecordRoute_PathValueStillWorks(t *testing.T) {
 
 func TestMiddleware_RateLimited429HasRoute(t *testing.T) {
 	limited := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusTooManyRequests) // like RateLimit: never reaches the mux
+		w.WriteHeader(http.StatusTooManyRequests)
 	})
 	h := metrics.Middleware(metrics.RecordRoute(newMux(), limited))
 	before := count("GET", "GET /{code}", 429)

@@ -14,7 +14,6 @@ type notificationMySQL struct {
 	db *sqlx.DB
 }
 
-// NewNotificationMySQL returns a NotificationRepository backed by MySQL.
 func NewNotificationMySQL(db *sqlx.DB) service.NotificationRepository {
 	return &notificationMySQL{db: db}
 }
@@ -77,8 +76,7 @@ func (r *notificationMySQL) CountUnread(ctx context.Context, userID int64) (int6
 	return n, nil
 }
 
-// MarkRead uses COALESCE so a second call keeps the first read_at. MySQL
-// reports only changed rows, so a second call affects 0 rows; a separate
+// MySQL reports only changed rows, so a second call affects 0 rows; a separate
 // existence check tells that apart from a missing or foreign id.
 func (r *notificationMySQL) MarkRead(ctx context.Context, userID, id int64) error {
 	_, err := r.db.ExecContext(ctx,

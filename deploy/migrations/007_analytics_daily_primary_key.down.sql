@@ -1,4 +1,3 @@
--- Restores the surrogate id; rows get new ids.
 ALTER TABLE analytics_daily
   DROP PRIMARY KEY,
   ADD COLUMN id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY FIRST,

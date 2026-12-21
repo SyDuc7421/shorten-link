@@ -1,5 +1,3 @@
-# Prometheus config for the observability overlay (docker-compose.observability.yml).
-# Every target is a compose service name; job = service name.
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
@@ -43,12 +41,10 @@ scrape_configs:
   - job_name: prometheus
     static_configs:
       - targets: ["prometheus:9090"]
-  # rabbitmq_prometheus plugin: aggregated node metrics
   - job_name: rabbitmq
     metrics_path: /metrics
     static_configs:
       - targets: ["rabbitmq:15692"]
-  # per-queue depth (rabbitmq_detailed_queue_messages_ready{queue=...})
   - job_name: rabbitmq-queues
     metrics_path: /metrics/detailed
     params:

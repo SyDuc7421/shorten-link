@@ -20,8 +20,6 @@ const swaggerInit = `
   });
 `
 
-// docsCSP relaxes the global default-src 'none' just enough for Swagger UI:
-// pinned unpkg assets plus the inline init script, allowed by its hash.
 var docsCSP = func() string {
 	sum := sha256.Sum256([]byte(swaggerInit))
 	return "default-src 'none'; " +
@@ -31,17 +29,16 @@ var docsCSP = func() string {
 		"connect-src 'self'"
 }()
 
-// RegisterDocs mounts the Swagger UI at GET /docs and the raw spec at GET /api/openapi.yaml.
 func RegisterDocs(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/yaml")
-		w.Write(api.Spec) //nolint:errcheck
+		_, _ = w.Write(api.Spec)
 	})
 
 	mux.HandleFunc("GET /docs", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", docsCSP)
-		w.Write([]byte(swaggerUI)) //nolint:errcheck
+		_, _ = w.Write([]byte(swaggerUI))
 	})
 }
 

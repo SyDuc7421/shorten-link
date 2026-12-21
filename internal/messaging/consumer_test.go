@@ -15,10 +15,9 @@ import (
 	"github.com/april/shorten-link/internal/service"
 )
 
-// fakeAck records how each delivery was settled.
 type fakeAck struct {
 	acked   int
-	requeue []bool // one entry per Nack
+	requeue []bool
 }
 
 func (f *fakeAck) Ack(uint64, bool) error { f.acked++; return nil }
@@ -88,7 +87,6 @@ func TestClickFlush_SuccessCountsAckAndBatch(t *testing.T) {
 	if d := histCount(t, metrics.ClickBatchSize) - h0; d != 1 {
 		t.Errorf("batch size observations delta = %d, want 1", d)
 	}
-	// Empty flush records nothing.
 	b.flush(context.Background(), okRepo{}, zap.NewNop())
 	if d := testutil.ToFloat64(flushes) - f0; d != 1 {
 		t.Errorf("empty flush counted: delta = %v", d)

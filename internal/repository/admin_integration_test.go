@@ -40,7 +40,9 @@ func auditRows(t *testing.T, db *sqlx.DB, action string) []map[string]any {
 		}
 		m := map[string]any{}
 		if meta != nil {
-			json.Unmarshal([]byte(*meta), &m) //nolint:errcheck
+			if err := json.Unmarshal([]byte(*meta), &m); err != nil {
+				t.Fatal(err)
+			}
 		}
 		out = append(out, map[string]any{"user_id": userID, "resource_type": resourceType, "resource_id": resourceID, "meta": m})
 	}
@@ -63,7 +65,6 @@ func TestAdminMySQL_ListUsers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// one row more than a page, so the handler can tell an older page exists
 	if len(page1) != 21 || page1[0].ID != 25 || page1[19].ID != 6 {
 		t.Fatalf("page 1: want 21 rows 25..5, got %d rows, first %d", len(page1), page1[0].ID)
 	}
@@ -284,9 +285,15 @@ func TestAdminMySQL_ListAudit(t *testing.T) {
 
 	mustExec(t, db, `INSERT INTO users (id, email, password_hash) VALUES (1, 'admin@x.com', 'x'), (2, 'u@x.com', 'x')`)
 	mustExec(t, db, `INSERT INTO links (id, user_id, short_code, original_url) VALUES (10, 2, 'abc', 'https://e.com')`)
-	repo.SetRole(ctx, 0, "admin@x.com", service.RoleAdmin) //nolint:errcheck
-	repo.SetUserDisabled(ctx, 1, 2, true, "spam")          //nolint:errcheck
-	repo.SetLinkDisabled(ctx, 1, "abc", true, "")          //nolint:errcheck
+	if _, err := repo.SetRole(ctx, 0, "admin@x.com", service.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SetUserDisabled(ctx, 1, 2, true, "spam"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SetLinkDisabled(ctx, 1, "abc", true, ""); err != nil {
+		t.Fatal(err)
+	}
 
 	all, err := repo.ListAudit(ctx, service.AuditFilter{})
 	if err != nil || len(all) != 3 {
@@ -322,14 +329,11 @@ func TestAdminMySQL_Stats(t *testing.T) {
 	repo := repository.NewAdminMySQL(db)
 	ctx := context.Background()
 
-	// Snowflake IDs matching created_at, as the app generates them: the
-	// per-day queries narrow by id range.
 	now := time.Now()
 	idAt := func(ago time.Duration, n int64) int64 { return idgen.MinIDAt(now.Add(-ago)) + n }
 	u1, u2, u3 := idAt(0, 1), idAt(0, 2), idAt(40*24*time.Hour, 3)
 	lTop, lLow, lOld := idAt(0, 10), idAt(24*time.Hour, 11), idAt(40*24*time.Hour, 12)
 
-	// Users and links: two today (one disabled each), one 40 days ago.
 	mustExec(t, db, `INSERT INTO users (id, email, password_hash, created_at, disabled_at) VALUES
 		(?, 'a@x.com', 'x', UTC_TIMESTAMP(), NULL),
 		(?, 'b@x.com', 'x', UTC_TIMESTAMP(), UTC_TIMESTAMP()),
@@ -338,7 +342,6 @@ func TestAdminMySQL_Stats(t *testing.T) {
 		(?, ?, 'top', 'https://e.com', 7, UTC_TIMESTAMP(), NULL),
 		(?, ?, 'low', 'https://e.com', 2, UTC_TIMESTAMP() - INTERVAL 1 DAY, UTC_TIMESTAMP()),
 		(?, ?, 'old', 'https://e.com', 1, UTC_TIMESTAMP() - INTERVAL 40 DAY, NULL)`, lTop, u1, lLow, u1, lOld, u3)
-	// Link 99 was deleted: its clicks count per day but it cannot be a top link.
 	mustExec(t, db, `INSERT INTO analytics_daily (link_id, stat_date, clicks) VALUES
 		(?, UTC_DATE(), 5), (?, UTC_DATE() - INTERVAL 1 DAY, 2), (?, UTC_DATE() - INTERVAL 1 DAY, 2),
 		(99, UTC_DATE(), 100), (?, UTC_DATE() - INTERVAL 40 DAY, 1)`, lTop, lTop, lLow, lOld)
@@ -391,7 +394,6 @@ func TestAdminMySQL_Stats_DisabledLinksIncludeDisabledOwners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Same definition as ListLinks status=disabled: the link or its owner is disabled.
 	disabled, err := repo.ListLinks(context.Background(), service.LinkFilter{Status: "disabled"})
 	if err != nil {
 		t.Fatal(err)

@@ -35,22 +35,19 @@ const (
 	maxPasswordLen  = 72 // bcrypt input limit
 
 	resetTokenTTL       = 30 * time.Minute
-	resetCooldown       = time.Minute // at most one reset mail per address per minute
+	resetCooldown       = time.Minute
 	resetMailWindow     = 24 * time.Hour
-	resetMailsPerWindow = 5 // and at most 5 a day, whatever the number of IPs
+	resetMailsPerWindow = 5
 	resetWorkTimeout    = 10 * time.Second
 	revokeAttempts      = 3
 )
 
-// dummyHash is compared against when the email is unknown so that login
-// takes the same time whether or not the account exists.
 var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("dummy-password"), bcryptCost)
 
 func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
-// AuthService handles user registration, login, and token refresh.
 type AuthService struct {
 	users      UserRepository
 	tokens     TokenCache
@@ -58,12 +55,11 @@ type AuthService struct {
 	privateKey *rsa.PrivateKey
 	publicKey  *rsa.PublicKey
 	mailer     Mailer
-	resetURL   *url.URL // GUI page; ?token= is appended. From ParseResetURL
-	forgotURL  string   // resetURL with the last path segment replaced by forgot-password; no query
+	resetURL   *url.URL
+	forgotURL  string
 	pub        Publisher
 }
 
-// NewAuthService constructs an AuthService.
 func NewAuthService(
 	users UserRepository,
 	tokens TokenCache,
@@ -91,8 +87,6 @@ func NewAuthService(
 	}
 }
 
-// newUser builds a user on the free plan with a bcrypt hash of password.
-// email must already be normalized.
 func newUser(id int64, email, password string) (*User, error) {
 	if err := validatePassword(password); err != nil {
 		return nil, err
@@ -111,7 +105,6 @@ func newUser(id int64, email, password string) (*User, error) {
 	}, nil
 }
 
-// Register creates a new user and returns a token pair.
 func (s *AuthService) Register(ctx context.Context, email, password string) (*TokenPair, error) {
 	email = normalizeEmail(email)
 	if err := validatePassword(password); err != nil {
@@ -135,8 +128,6 @@ func (s *AuthService) Register(ctx context.Context, email, password string) (*To
 	return s.issueTokenPair(ctx, user.ID, time.Now())
 }
 
-// Login verifies credentials and returns a token pair.
-// Accounts are locked for lockoutTTL after lockoutMax consecutive failures.
 func (s *AuthService) Login(ctx context.Context, email, password string) (*TokenPair, error) {
 	pair, err := s.login(ctx, email, password)
 	switch {
@@ -147,14 +138,12 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (*Token
 	case errors.Is(err, ErrInvalidCredentials), errors.Is(err, ErrAccountDisabled):
 		metrics.Login("fail")
 	default:
-		metrics.Login("error") // Redis or MySQL failed, not the credentials
+		metrics.Login("error")
 	}
 	return pair, err
 }
 
 func (s *AuthService) login(ctx context.Context, email, password string) (*TokenPair, error) {
-	// Taken before the password check: a reset that lands after this moment
-	// must invalidate a session authorised by the old password.
 	authorizedAt := time.Now()
 	email = normalizeEmail(email)
 
@@ -171,8 +160,6 @@ func (s *AuthService) login(ctx context.Context, email, password string) (*Token
 		return nil, fmt.Errorf("service: login lookup: %w", err)
 	}
 
-	// Unknown emails still run bcrypt and count toward lockout so they are
-	// indistinguishable from wrong passwords by timing or response.
 	hash := dummyHash
 	if user != nil {
 		hash = []byte(user.PasswordHash)
@@ -185,34 +172,27 @@ func (s *AuthService) login(ctx context.Context, email, password string) (*Token
 		return nil, ErrInvalidCredentials
 	}
 
-	s.tokens.DeleteLockout(ctx, email) //nolint:errcheck
-	// Checked only after the password matched, so the response reveals the
-	// account's status only to someone who knows its password.
+	if err := s.tokens.DeleteLockout(ctx, email); err != nil {
+		logger.FromContext(ctx).Warn("delete lockout", zap.Error(err))
+	}
 	if user.DisabledAt != nil {
 		return nil, ErrAccountDisabled
 	}
 	pair, err := s.issueTokenPair(ctx, user.ID, authorizedAt)
 	if errors.Is(err, ErrInvalidToken) {
-		// the password was reset while this login was checking the old one
 		return nil, ErrInvalidCredentials
 	}
 	return pair, err
 }
 
-// Refresh validates a refresh token, invalidates it, and issues a new pair.
-// Reuse of a consumed token is treated as a compromise signal — the token is
-// deleted and ErrInvalidToken is returned so the caller must re-login.
 func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (*TokenPair, error) {
 	tokenID, err := s.parseRefreshToken(refreshToken)
 	if err != nil {
 		return nil, ErrInvalidToken
 	}
 
-	// Taken before the consume, so a revoke that runs between the consume and
-	// storing the new token blocks it.
 	authorizedAt := time.Now()
 
-	// consume atomically (rotation) so concurrent reuse can only succeed once
 	userID, err := s.tokens.ConsumeRefreshToken(ctx, tokenID)
 	if errors.Is(err, ErrNotFound) {
 		return nil, ErrInvalidToken
@@ -221,8 +201,6 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (*TokenP
 		return nil, fmt.Errorf("service: refresh consume: %w", err)
 	}
 
-	// Disabling a user revokes their tokens; this also covers a token stored
-	// in the moment between the disable and the revoke.
 	user, err := s.users.GetByID(ctx, userID)
 	if errors.Is(err, ErrNotFound) {
 		return nil, ErrInvalidToken
@@ -237,11 +215,6 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (*TokenP
 	return s.issueTokenPair(ctx, userID, authorizedAt)
 }
 
-// RequestPasswordReset mails a single-use reset link if email belongs to a
-// user. All the work happens in the background, so the call takes the same
-// time and has the same outcome for every address, registered or not, and a
-// storage failure cannot show up as a different response. Failures are
-// logged with the request's logger.
 func (s *AuthService) RequestPasswordReset(ctx context.Context, email string) {
 	email = normalizeEmail(email)
 	log := logger.FromContext(ctx)
@@ -266,7 +239,7 @@ func (s *AuthService) sendResetLink(ctx context.Context, email string) error {
 		return fmt.Errorf("service: reset slot: %w", err)
 	}
 	if !ok {
-		return nil // a mail went out recently, or the daily cap is reached
+		return nil
 	}
 
 	token, err := newResetToken()
@@ -274,17 +247,15 @@ func (s *AuthService) sendResetLink(ctx context.Context, email string) error {
 		err = s.tokens.StorePasswordReset(ctx, hashResetToken(token), user.ID, resetTokenTTL)
 	}
 	if err != nil {
-		// No mail was sent, so do not make the user wait out the cooldown.
-		s.tokens.ReleaseResetSlot(ctx, email) //nolint:errcheck
+		if relErr := s.tokens.ReleaseResetSlot(ctx, email); relErr != nil {
+			err = errors.Join(err, relErr)
+		}
 		return fmt.Errorf("service: store reset token: %w", err)
 	}
 
 	return s.mailer.SendPasswordReset(ctx, email, s.resetLink(token))
 }
 
-// ResetPassword sets a new password using a token from RequestPasswordReset
-// and revokes every refresh token of the user. The password is checked before
-// the token is consumed, so a weak password does not burn the link.
 func (s *AuthService) ResetPassword(ctx context.Context, token, password string) error {
 	if err := validatePassword(password); err != nil {
 		return err
@@ -298,8 +269,6 @@ func (s *AuthService) ResetPassword(ctx context.Context, token, password string)
 		return fmt.Errorf("service: consume reset token: %w", err)
 	}
 
-	// From here on the token is gone. On failure the user asks for a new link;
-	// restoring the token would let a failing request be retried forever.
 	user, err := s.users.GetByID(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("service: reset load user: %w", err)
@@ -309,19 +278,12 @@ func (s *AuthService) ResetPassword(ctx context.Context, token, password string)
 		return fmt.Errorf("service: hash password: %w", err)
 	}
 
-	// Revoke before the change, so that if the change or the second revoke
-	// fails, the existing sessions are already gone. Revoke again after it,
-	// so a login with the old password or a refresh that was in flight during
-	// the change cannot keep a session (see StoreRefreshToken's authorizedAt).
 	if err := s.tokens.RevokeAllRefreshTokens(ctx, userID, time.Now(), refreshTokenTTL); err != nil {
 		return fmt.Errorf("service: revoke sessions: %w", err)
 	}
 	if err := s.users.UpdatePasswordHash(ctx, userID, string(hash)); err != nil {
 		return fmt.Errorf("service: update password: %w", err)
 	}
-	// The password has changed from here on, so tell the user now, even if
-	// the revoke below fails and the reset returns an error. Both run in the
-	// background: a broker or mail outage must not fail the reset.
 	now := time.Now().UTC()
 	publishAsync(ctx, s.pub, RoutePasswordChanged, NotificationEvent{
 		DedupeKey:  "password:" + uuid.NewString(),
@@ -329,7 +291,7 @@ func (s *AuthService) ResetPassword(ctx context.Context, token, password string)
 		OccurredAt: now,
 	})
 	s.runAsync(func(ctx context.Context) {
-		s.mailer.SendPasswordChanged(ctx, user.Email, now, s.forgotURL) //nolint:errcheck // the mailer logs failures
+		_ = s.mailer.SendPasswordChanged(ctx, user.Email, now, s.forgotURL)
 	})
 
 	var revokeErr error
@@ -342,12 +304,16 @@ func (s *AuthService) ResetPassword(ctx context.Context, token, password string)
 		return fmt.Errorf("service: revoke sessions after password change: %w", revokeErr)
 	}
 
-	s.tokens.DeleteLockout(ctx, user.Email)   //nolint:errcheck
-	s.tokens.DeletePasswordReset(ctx, userID) //nolint:errcheck
+	log := logger.FromContext(ctx)
+	if err := s.tokens.DeleteLockout(ctx, user.Email); err != nil {
+		log.Warn("delete lockout", zap.Error(err))
+	}
+	if err := s.tokens.DeletePasswordReset(ctx, userID); err != nil {
+		log.Warn("delete password reset", zap.Error(err))
+	}
 	return nil
 }
 
-// newResetToken returns 32 random bytes, base64url-encoded without padding.
 func newResetToken() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -356,7 +322,6 @@ func newResetToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// hashResetToken is what is stored, so a copy of Redis cannot be replayed.
 func hashResetToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
@@ -368,9 +333,6 @@ func (s *AuthService) resetLink(token string) string {
 	return u.String()
 }
 
-// ParseResetURL checks PASSWORD_RESET_URL once at startup: an absolute http(s)
-// URL with a host and no query of its own. A value such as "example.com/reset"
-// would otherwise be mailed as a link nobody can click.
 func ParseResetURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -385,7 +347,6 @@ func ParseResetURL(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// validatePassword is the one password rule, shared by registration and reset.
 func validatePassword(password string) error {
 	if len(password) < minPasswordLen || len(password) > maxPasswordLen {
 		return ErrWeakPassword
@@ -393,8 +354,6 @@ func validatePassword(password string) error {
 	return nil
 }
 
-// runAsync runs work in the background with its own timeout, which bounds how
-// long the goroutine can live if Redis, MySQL or the mail server stalls.
 func (s *AuthService) runAsync(work func(ctx context.Context)) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), resetWorkTimeout)
@@ -403,8 +362,6 @@ func (s *AuthService) runAsync(work func(ctx context.Context)) {
 	}()
 }
 
-// issueTokenPair creates and stores a new access + refresh token pair.
-// authorizedAt is when the credential behind this pair was checked.
 func (s *AuthService) issueTokenPair(ctx context.Context, userID int64, authorizedAt time.Time) (*TokenPair, error) {
 	accessToken, err := s.signAccessToken(userID)
 	if err != nil {
@@ -419,7 +376,6 @@ func (s *AuthService) issueTokenPair(ctx context.Context, userID int64, authoriz
 
 	err = s.tokens.StoreRefreshToken(ctx, tokenID, userID, refreshTokenTTL, authorizedAt)
 	if errors.Is(err, ErrInvalidToken) {
-		// the user's sessions were revoked while this request was in flight
 		return nil, ErrInvalidToken
 	}
 	if err != nil {
@@ -431,7 +387,7 @@ func (s *AuthService) issueTokenPair(ctx context.Context, userID int64, authoriz
 
 func (s *AuthService) signAccessToken(userID int64) (string, error) {
 	claims := jwt.MapClaims{
-		"sub": strconv.FormatInt(userID, 10), // string to satisfy jwt/v5 registered claims
+		"sub": strconv.FormatInt(userID, 10),
 		"exp": time.Now().Add(accessTokenTTL).Unix(),
 		"iat": time.Now().Unix(),
 	}
@@ -468,7 +424,6 @@ func (s *AuthService) parseRefreshToken(tokenStr string) (string, error) {
 	return jti, nil
 }
 
-// ParseAccessToken validates an access JWT and returns the userID.
 func (s *AuthService) ParseAccessToken(tokenStr string) (int64, error) {
 	token, err := jwt.Parse(tokenStr, func(t *jwt.Token) (any, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodRSA); !ok {

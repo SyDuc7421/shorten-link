@@ -98,7 +98,10 @@ These are tracked in [spec.md §5](spec.md#5-path-to-production-prioritized):
 
 - **Backups.** Data lives in the `mysql-data`, `redis-data` and `rabbitmq-data`
   volumes. Schedule `mysqldump` off the host before launch.
-- **Image registry.** Images are built on the VPS. CI only checks that they build.
+- **Image registry.** On every push to `master` that passes the checks, CI
+  pushes `<DOCKERHUB_USERNAME>/shortlink-server` and `-worker` to Docker Hub,
+  tagged with the commit SHA and `latest` (linux/amd64 only). The deploy steps
+  above still build on the VPS; pulling those images instead is not wired up yet.
 - **Observability.** Metrics, logs, dashboards and alerts run locally only
   for now (`make observe`, see [observability.md](observability.md)). The VPS
   stack does not include Prometheus, Loki or Grafana yet; what it needs

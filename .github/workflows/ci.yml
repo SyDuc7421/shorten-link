@@ -61,3 +61,31 @@ jobs:
           RABBITMQ_USER: x
           RABBITMQ_PASSWORD: x
         run: touch .env && docker compose -f docker-compose.prod.yml config -q
+
+  # Push images to Docker Hub only after every check passes on a push to master.
+  # Needs repo variable DOCKERHUB_USERNAME and secret DOCKERHUB_TOKEN.
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: [test, lint, vulncheck, docker]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [server, worker]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ vars.DOCKERHUB_USERNAME }}/shortlink-${{ matrix.target }}:${{ github.sha }}
+            ${{ vars.DOCKERHUB_USERNAME }}/shortlink-${{ matrix.target }}:latest
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,scope=${{ matrix.target }},mode=max

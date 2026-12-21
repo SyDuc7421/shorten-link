@@ -162,7 +162,7 @@ WAF, captcha, payments.
 | NFR-DL1 | Container images for server and worker | ✅ multi-stage `Dockerfile`, distroless nonroot (~11 MB) |
 | NFR-DL2 | Production compose with only nginx exposed | ✅ `docker-compose.prod.yml`, smoke-tested end to end |
 | NFR-DL3 | CI runs tests, lint, `govulncheck` on every push | ✅ `.github/workflows/ci.yml` (not yet run on GitHub) |
-| NFR-DL4 | Deploy and rollback procedure documented | ⚠️ [deploy.md](deploy.md); rollback is manual, no image registry |
+| NFR-DL4 | Deploy and rollback procedure documented | ⚠️ [deploy.md](deploy.md); rollback is manual; CI pushes images to Docker Hub but deploy still builds on the VPS |
 | NFR-DL5 | Each server instance gets a unique `NODE_ID` | ⚠️ configurable now; nothing enforces uniqueness |
 
 ---

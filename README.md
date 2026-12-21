@@ -205,3 +205,13 @@ git pull && docker compose -f docker-compose.prod.yml up -d --build --wait
 `MYSQL_HOST`, `REDIS_ADDR`, `RABBITMQ_URL` and the `JWT_*` paths can keep
 their local values; the prod compose file overrides them with the in-network
 hostnames.
+
+### Images on Docker Hub
+
+On every push to `master` that passes CI, the `publish` job in
+`.github/workflows/ci.yml` pushes `<DOCKERHUB_USERNAME>/shortlink-server` and
+`<DOCKERHUB_USERNAME>/shortlink-worker` to Docker Hub, tagged with the commit
+SHA and `latest` (linux/amd64 only). It needs the repo variable
+`DOCKERHUB_USERNAME` and the secret `DOCKERHUB_TOKEN` (a Docker Hub access
+token with Read & Write). The deploy steps above still build on the VPS; they
+do not pull these images yet.

@@ -39,7 +39,8 @@ variable, which is better than failing on the first request.
 `.env.example` lists them all with comments and defaults that work for local
 development. `docker-compose.prod.yml` overrides the hostnames and key paths
 inside the containers, so the same `.env` layout works in production. Some
-variables in `.env.example` (`DOMAIN`, `IMAGE_*`, `RABBITMQ_USER`, …) are read
+variables in `.env.example` (`DOMAIN`, `IMAGE_*`, `GUI_DOMAIN`, `GUI_IMAGE`,
+`COMPOSE_FILE`, `RABBITMQ_USER`, …) are read
 only by Docker Compose, not by the Go programs. That includes the observability
 stack's `GRAFANA_ADMIN_PASSWORD` (empty = `admin`), `PROMETHEUS_RETENTION`
 (default `15d`) and `LOKI_RETENTION` (default `168h`), used by

@@ -171,15 +171,20 @@ make lint        # golangci-lint
 `docker-compose.prod.yml` runs the whole stack on one Linux host with Docker
 Compose v2. Only nginx publishes ports (80/443). MySQL, Redis and RabbitMQ stay
 on the internal network. Migrations run automatically before the server and
-worker start.
+worker start. `docker-compose.gui.yml` adds the web GUI
+([shorten-link-gui](https://github.com/SyDuc7421/shorten-link-gui)) on its own
+hostname. All three images are pulled from Docker Hub.
 
 Short version. See [docs/deploy.md](docs/deploy.md) for the full runbook
-(file permissions, TLS renewal, rollback):
+(EC2 and DuckDNS setup, the GUI's build-time URLs, file permissions, TLS
+renewal, rollback):
 
 ```bash
 git clone <repo> shorten-link && cd shorten-link
 cp .env.example .env
-# edit .env: DOMAIN, BASE_URL=https://<DOMAIN>, ALLOWED_ORIGINS,
+# edit .env: uncomment COMPOSE_FILE, IMAGE_PREFIX=april24/shortlink,
+# DOMAIN, GUI_DOMAIN, BASE_URL=https://<DOMAIN>, ALLOWED_ORIGINS=https://<GUI_DOMAIN>,
+# PASSWORD_RESET_URL=https://<GUI_DOMAIN>/reset-password, SMTP_*,
 # and long random values for every *_PASSWORD
 # (no @ : / ? # % in MYSQL_PASSWORD; the migrate URL doesn't escape them)
 
@@ -187,19 +192,19 @@ make keys
 chmod 644 keys/public.pem
 chmod 640 keys/private.pem && sudo chown :65532 keys/private.pem   # containers run as uid 65532
 
-# first TLS certificate (DNS A record for DOMAIN must point at this host)
+# first TLS certificate (DOMAIN and GUI_DOMAIN must point at this host)
 set -a && . ./.env && set +a
-docker compose -f docker-compose.prod.yml run --rm -p 80:80 certbot \
-  certonly --standalone -d "$DOMAIN" --agree-tos -m you@example.com --non-interactive
+docker compose run --rm -p 80:80 certbot \
+  certonly --standalone -d "$DOMAIN" -d "$GUI_DOMAIN" --agree-tos -m you@example.com --non-interactive
 
-docker compose -f docker-compose.prod.yml up -d --build --wait
+docker compose pull && docker compose up -d --no-build --wait
 curl https://$DOMAIN/healthz
 ```
 
 Deploy a new version:
 
 ```bash
-git pull && docker compose -f docker-compose.prod.yml up -d --build --wait
+git pull && docker compose pull && docker compose up -d --no-build --wait && docker compose restart nginx
 ```
 
 `MYSQL_HOST`, `REDIS_ADDR`, `RABBITMQ_URL` and the `JWT_*` paths can keep
@@ -213,5 +218,4 @@ On every push to `master` that passes CI, the `publish` job in
 `<DOCKERHUB_USERNAME>/shortlink-worker` to Docker Hub, tagged with the commit
 SHA and `latest` (linux/amd64 only). It needs the repo variable
 `DOCKERHUB_USERNAME` and the secret `DOCKERHUB_TOKEN` (a Docker Hub access
-token with Read & Write). The deploy steps above still build on the VPS; they
-do not pull these images yet.
+token with Read & Write). The deploy steps above pull these images.

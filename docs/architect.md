@@ -45,6 +45,14 @@ HTML in the same commit.
                └───────┘ └───────┘
 ```
 
+In production nginx also serves the web GUI on a second hostname
+(`GUI_DOMAIN`), proxying it to a `gui` container (Next.js, port 3000). The GUI
+lives in its own repository,
+[shorten-link-gui](https://github.com/SyDuc7421/shorten-link-gui); only its
+Docker Hub image is used here. It never calls the server directly: the
+**browser** calls the API on `DOMAIN`, so `ALLOWED_ORIGINS` must contain the
+GUI's origin.
+
 There are **two programs**, built from the same codebase:
 
 | Program | What it does | Talks to |
@@ -237,8 +245,8 @@ Each package has its own page with the details in [modules/](modules/README.md).
 | `pkg/idgen` | Snowflake ID generator + Base62 encoder (IDs become short codes) | `idgen.go` |
 | `api` | Embedded `openapi.yaml` | — |
 | `deploy/migrations` | SQL schema (golang-migrate format) | — |
-| `deploy/nginx` | Reverse proxy config (template; `${DOMAIN}` filled in at container start) | — |
-| `Dockerfile`, `docker-compose.prod.yml` | Production images and single-VPS stack; see [deploy.md](deploy.md) | — |
+| `deploy/nginx` | Reverse proxy config: `nginx.conf` for the API, `gui.conf` for the GUI (templates; `${DOMAIN}` and `${GUI_DOMAIN}` filled in at container start) | — |
+| `Dockerfile`, `docker-compose.prod.yml`, `docker-compose.gui.yml` | Production images, single-VPS stack and the overlay that adds the GUI; see [deploy.md](deploy.md) | — |
 | `docker-compose.observability.yml`, `deploy/observability` | Prometheus, Alertmanager, Loki, Alloy, Grafana, cAdvisor and exporters overlay with alert rules, dashboards and the k6 load script; `make observe`, see [observability.md](observability.md) | `prometheus/rules/shortlink.yml` |
 | `.github/workflows/ci.yml` | Tests (with race detector), lint, govulncheck, image build; pushes images to Docker Hub on `master` | — |
 

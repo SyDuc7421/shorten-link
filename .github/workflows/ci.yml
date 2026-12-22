@@ -49,9 +49,11 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build --target server -t shortlink-server:ci .
       - run: docker build --target worker -t shortlink-worker:ci .
-      - name: Validate production compose file
+      - name: Validate production compose files
         env:
           DOMAIN: ci.example.com
+          GUI_DOMAIN: ci-app.example.com
+          GUI_IMAGE: x
           MYSQL_ROOT_PASSWORD: x
           MYSQL_DB: x
           MYSQL_USER: x
@@ -59,7 +61,7 @@ jobs:
           REDIS_PASSWORD: x
           RABBITMQ_USER: x
           RABBITMQ_PASSWORD: x
-        run: touch .env && docker compose -f docker-compose.prod.yml config -q
+        run: touch .env && docker compose -f docker-compose.prod.yml config -q && docker compose -f docker-compose.prod.yml -f docker-compose.gui.yml config -q
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'

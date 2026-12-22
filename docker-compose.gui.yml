@@ -1,0 +1,12 @@
+services:
+  gui:
+    image: ${GUI_IMAGE:?set GUI_IMAGE}
+    restart: unless-stopped
+
+  nginx:
+    environment:
+      GUI_DOMAIN: ${GUI_DOMAIN:?set GUI_DOMAIN}
+    volumes:
+      - ./deploy/nginx/gui.conf:/etc/nginx/templates/gui.conf.template:ro
+    depends_on:
+      - gui

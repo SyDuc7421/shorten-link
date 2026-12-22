@@ -157,7 +157,7 @@ footer { color: var(--muted); font-size: 13px; }
   <p>Cùng một codebase build ra hai binary. <code>cmd/server</code> phục vụ API và redirect. <code>cmd/worker</code> đọc sự kiện từ RabbitMQ rồi ghi vào MySQL. Server không bao giờ chờ worker: mọi liên lạc giữa hai bên đều đi qua hàng đợi.</p>
   <figure>
     <div class="scroll">
-    <svg viewBox="0 0 860 430" role="img" aria-label="Request từ Internet qua nginx vào server. Server đọc ghi MySQL và Redis, publish sự kiện vào RabbitMQ. Worker consume từ RabbitMQ và ghi batch vào MySQL.">
+    <svg viewBox="0 0 860 430" role="img" aria-label="Request từ Internet qua nginx vào server, hoặc vào GUI theo hostname. Server đọc ghi MySQL và Redis, publish sự kiện vào RabbitMQ. Worker consume từ RabbitMQ và ghi batch vào MySQL.">
       <defs>
         <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="m" d="M0,0 L10,5 L0,10 z"/></marker>
         <marker id="a1h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="m-hot" d="M0,0 L10,5 L0,10 z"/></marker>
@@ -171,6 +171,12 @@ footer { color: var(--muted); font-size: 13px; }
       <text class="ts" x="330" y="105" text-anchor="middle">TLS · 100 r/s/IP · body 2 MB</text>
       <line class="e-hot" x1="330" y1="118" x2="330" y2="160" marker-end="url(#a1h)"/>
       <text class="tl" x="340" y="144">đặt X-Real-IP</text>
+
+      <line class="e" x1="430" y1="90" x2="556" y2="90" marker-end="url(#a1)"/>
+      <text class="tl" x="493" y="80" text-anchor="middle">GUI_DOMAIN</text>
+      <rect class="n" x="560" y="62" width="190" height="56" rx="8"/>
+      <text class="t" x="655" y="86" text-anchor="middle">gui</text>
+      <text class="tm" x="655" y="105" text-anchor="middle">Next.js · :3000</text>
 
       <rect class="n-hot" x="230" y="164" width="200" height="60" rx="8"/>
       <text class="t" x="330" y="190" text-anchor="middle">server</text>
@@ -210,7 +216,7 @@ footer { color: var(--muted); font-size: 13px; }
       <text class="tl" x="390" y="400" text-anchor="middle">batch UPDATE clicks · lưu notifications</text>
     </svg>
     </div>
-    <figcaption>Server cũng gửi mail reset mật khẩu qua SMTP (hình không vẽ). Server chỉ publish lên RabbitMQ. Worker vừa consume vừa publish <code>link.expiring</code> khi quét các link sắp hết hạn.</figcaption>
+    <figcaption>GUI nằm ở repo riêng (shorten-link-gui) và chỉ có trong stack production; trình duyệt gọi API qua nginx, container GUI không gọi thẳng server. Server cũng gửi mail reset mật khẩu qua SMTP (hình không vẽ). Server chỉ publish lên RabbitMQ. Worker vừa consume vừa publish <code>link.expiring</code> khi quét các link sắp hết hạn.</figcaption>
   </figure>
 </section>
 
